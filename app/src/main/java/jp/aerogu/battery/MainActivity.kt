@@ -13,7 +13,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Base64
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -23,6 +25,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /** Hosts the screens of studio/src/app.ts and gives them the phone's functions. */
 class MainActivity : Activity() {
@@ -31,6 +35,8 @@ class MainActivity : Activity() {
     private lateinit var link: StudioLink
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    private val picked = LinkedBlockingQueue<Uri>()
+    private val usb by lazy { UsbLink(applicationContext) }
     private val firmware by lazy { File(filesDir, "firmware") }
     private val flasher by lazy {
         Flasher(this, { intent ->
@@ -71,6 +77,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         link.stop()
         worker.shutdownNow()
+        usb.close()
         web.destroy()
         super.onDestroy()
     }
@@ -107,8 +114,9 @@ class MainActivity : Activity() {
 
     @Deprecated("The framework offers no replacement without androidx")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode != REQUEST_DRIVE) return
         val uri = if (resultCode == RESULT_OK) data?.data ?: Uri.EMPTY else Uri.EMPTY
+        if (requestCode == REQUEST_FILE) picked.offer(uri)
+        if (requestCode != REQUEST_DRIVE) return
         Thread { flasher.answer(uri) }.start()
     }
 
@@ -155,18 +163,65 @@ class MainActivity : Activity() {
         }
         "download" -> try {
             val files = github()
-                .download(argument.getString("repo"), argument.getLong("artifact"), firmware)
+                .download(
+                    argument.getString("repo"), argument.getLong("artifact"),
+                    if (argument.isNull("digest")) null else argument.getString("digest"), firmware
+                )
             JSONObject().put("files", JSONArray(files))
         } catch (e: java.io.IOException) {
             JSONObject().put("files", JSONArray()).put("error", e.message ?: "ダウンロードできません")
         }
+        "image" -> try {
+            val data = firmwareFile(argument.getString("file")).readBytes()
+            Uf2.check(data)?.let { throw java.io.IOException(it) }
+            JSONObject().put("data", Base64.encodeToString(data, Base64.NO_WRAP))
+        } catch (e: java.io.IOException) {
+            JSONObject().put("error", e.message ?: "FWのファイルを読めません")
+        }
+        "pickFile" -> pickFile()
+        "usbList" -> JSONObject().put("devices", usb.list())
+        "usbOpen" -> usb.open(argument.getString("name"))
+        "usbWrite" -> usb.write(Base64.decode(argument.getString("data"), Base64.DEFAULT))
+        "usbRead" -> usb.read(argument.getInt("timeout"))
+        "usbClose" -> JSONObject().also { usb.close() }
         "flash" -> try {
-            val file = firmware.listFiles().orEmpty().first { it.name == argument.getString("file") }
+            val file = firmwareFile(argument.getString("file"))
             JSONObject().put("ok", true).put("message", flasher.flash(file))
         } catch (e: Exception) {
             JSONObject().put("ok", false).put("message", e.message ?: "書き込めませんでした")
         }
         else -> throw IllegalArgumentException(kind)
+    }
+
+    private fun firmwareFile(name: String): File =
+        firmware.listFiles().orEmpty().firstOrNull { it.name == name }
+            ?: throw java.io.IOException("FWのファイルがありません。はじめからやり直してください")
+
+    /** Copies a file of the user's choice next to the downloaded ones. */
+    private fun pickFile(): JSONObject {
+        picked.clear()
+        main.post {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_FILE)
+        }
+        val uri = picked.poll(10, TimeUnit.MINUTES) ?: Uri.EMPTY
+        if (uri == Uri.EMPTY) return JSONObject()
+        return try {
+            val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                ?.replace(Regex("[/\\\\]"), "_") ?: "firmware.uf2"
+            val data = contentResolver.openInputStream(uri)!!.use { it.readNBytes(MAX_FILE + 1) }
+            if (data.size > MAX_FILE) throw java.io.IOException("ファイルが大きすぎます")
+            Uf2.check(data)?.let { throw java.io.IOException(it) }
+            firmware.deleteRecursively()
+            firmware.mkdirs()
+            File(firmware, name).writeBytes(data)
+            JSONObject().put("name", name).put("size", data.size)
+        } catch (e: Exception) {
+            JSONObject().put("error", (e as? java.io.IOException)?.message ?: "ファイルを読めません")
+        }
     }
 
     private fun readBattery(done: (JSONObject) -> Unit) {
@@ -191,6 +246,7 @@ class MainActivity : Activity() {
             .put("target", parsed(store.load("target")))
             .put("job", parsed(store.load("work")))
             .put("project", parsed(store.load("project")))
+            .put("versions", parsed(store.load("versions")))
             .toString()
 
         @JavascriptInterface
@@ -202,7 +258,8 @@ class MainActivity : Activity() {
         /** Work is kept per keyboard; "null" clears it. */
         @JavascriptInterface
         fun save(address: String, key: String, json: String) {
-            val name = mapOf("target" to "target", "job" to "work", "project" to "project")[key] ?: return
+            val name = mapOf("target" to "target", "job" to "work", "project" to "project", "versions" to "versions")[key]
+                ?: return
             store.save(address, name, json.takeIf { it != "null" })
         }
 
@@ -262,5 +319,7 @@ class MainActivity : Activity() {
     private companion object {
         const val REQUEST_DRIVE = 1
         const val REQUEST_BLUETOOTH = 2
+        const val REQUEST_FILE = 3
+        const val MAX_FILE = 4 * 1024 * 1024
     }
 }

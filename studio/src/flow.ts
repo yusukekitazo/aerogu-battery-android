@@ -114,7 +114,7 @@ export const commitMessage = (changes: Change[]) =>
   `aeroguアプリ: ${changes.length}か所変更\n\n${changes.map((c) => `- ${c.where}: ${c.before} -> ${c.after}`).join("\n")}`;
 
 export interface Run { id: number; status: string; conclusion: string | null; html_url: string; head_sha: string }
-export interface Artifact { id: number; name: string; expired: boolean }
+export interface Artifact { id: number; name: string; expired: boolean; digest?: string }
 
 /** Every firmware workflow run of a commit; other workflows have no firmware. */
 export async function findRun(gh: Github, repo: string, commitSha: string): Promise<Run | null> {
@@ -152,12 +152,12 @@ export async function goodRuns(gh: Github, t: Target): Promise<(Run & { created_
   return workflow_runs.filter((r) => /build/i.test(`${r.name} ${r.path}`));
 }
 
-export async function firmwareArtifact(gh: Github, repo: string, run: number): Promise<number> {
+export async function firmwareArtifact(gh: Github, repo: string, run: number): Promise<{ id: number; digest?: string }> {
   const { artifacts } = await json<{ artifacts: Artifact[] }>(gh, "GET", `/repos/${repo}/actions/runs/${run}/artifacts?per_page=100`);
   const usable = artifacts.filter((a) => !a.expired);
   const found = usable.find((a) => a.name === "firmware") ?? (usable.length === 1 ? usable[0] : undefined);
   if (!found) throw new FlowError("ビルド結果にFWが見つかりません（保存期限切れの可能性もあります）");
-  return found.id;
+  return { id: found.id, digest: found.digest };
 }
 
 /** The half that holds the keymap. Null means the user has to choose. */

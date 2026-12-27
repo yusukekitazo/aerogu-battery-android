@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fake, listing } from "./fake";
 import { enterBootloader } from "../src/bootloader";
-import { guard, isAllowed, readSubsystems, type ByteTransport } from "../src/guard";
+import { guard, isAllowed, readSubsystems } from "../src/guard";
 import { bytesField, deframer, fields, frame, varintField } from "../src/wire";
 
 const u8 = (a: number[]) => Uint8Array.from(a);
 const req = (sub: number, inner: number[], id = 7) => u8([...varintField(1, id), ...bytesField(sub, inner)]);
 const custom = (index: number, payload: number[]) =>
   req(100, bytesField(2, [...(index ? varintField(1, index) : []), ...bytesField(2, payload)]));
-const text = (s: string) => new TextEncoder().encode(s);
-const listing = (names: string[]) => u8(bytesField(1, [...varintField(1, 1), ...bytesField(100, bytesField(1,
-  names.flatMap((n, i) => bytesField(1, [...(i ? varintField(1, i) : []), ...bytesField(2, text(n))]))))]));
 const names = ["cormoran__fast_keymap", "cormoran__devtool", "cormoran_ble", "someone_else"];
 const subs = new Map<number, string>();
 readSubsystems(listing(names), subs);
@@ -40,16 +38,6 @@ test("custom subsystems", () => {
   assert.ok(!isAllowed(custom(0, []), subs));
 });
 
-function fake(answer: (m: Uint8Array) => Uint8Array | null) {
-  const seen: Uint8Array[] = [];
-  let c!: ReadableStreamDefaultController<Uint8Array>;
-  const feed = deframer((m) => { seen.push(m); const a = answer(m); if (a) for (const b of frame(a)) c.enqueue(u8([b])); });
-  const t: ByteTransport = {
-    label: "x", abortController: new AbortController(),
-    readable: new ReadableStream({ start: (x) => { c = x; } }), writable: new WritableStream({ write: feed }),
-  };
-  return { t, seen };
-}
 
 test("guarded stream: refused requests get an answer and never reach the keyboard", async () => {
   const { t, seen } = fake(() => listing(names));

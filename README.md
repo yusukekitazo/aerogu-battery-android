@@ -5,6 +5,14 @@ ZMK分割キーボード（aerogu34など）用のAndroidアプリ。PCなしで
 - 左右の電池残量を、アプリとホーム画面のウィジェットに出す（15分ごと、接続時、タップで更新。20%以下は赤）
 - キー、コンボ、マクロ、ジェスチャー、トラックボール、スリープの設定を変える
 - 変更をGitHubのソースに書き、FWをビルドし、USBで書き込む
+- 今の版と最新の版を並べ、「最新にする」で両手を順に書き込む。前の版や手元の `.uf2` も書き込める
+
+## 書き込み
+
+- ブートローダーのUSBシリアルへ直接送る（`studio/src/firmware.ts`、`UsbLink.kt`）。使えないときはUSBドライブへ写す
+- 親機側の書き込みモードへの切り替えは、USBかBluetoothで自動。反対の手はリセットボタンか `&bootloader` のキー
+- 書く前に、GitHubのSHA-256、ボード、書き込み先（設定の保存場所に重ならないか）、中身がどちらの手のFWかを確かめる。前に書いた手はシリアル番号で見分ける
+- 書いたあと、親機側の版をBluetoothで読み直して確かめる（zmk-feature-device-info）。反対の手は、このアプリが書いた版を覚えておく
 
 ## 決まり
 
@@ -46,6 +54,6 @@ ZMK分割キーボード（aerogu34など）用のAndroidアプリ。PCなしで
 
 AGPL-3.0（[LICENSE](LICENSE)）
 
-画面の見た目は [4mplelab/zmk-feature-web-firmware-updater](https://github.com/4mplelab/zmk-feature-web-firmware-updater) に合わせた（MIT License、Copyright (c) 2024 The ZMK Contributors、2026 4mple Lab、2026 cormoran）。
+画面の見た目と、USBシリアルの書き込み手順（`serialDfu`）は [4mplelab/zmk-feature-web-firmware-updater](https://github.com/4mplelab/zmk-feature-web-firmware-updater) から（MIT License、Copyright (c) 2024 The ZMK Contributors、2026 4mple Lab、2026 cormoran）。書き込み手順の元は adafruit-nrfutil（BSD-3-Clause）。
 
 書体: Zen Kaku Gothic New、Roboto、Roboto Mono（SIL Open Font License 1.1）

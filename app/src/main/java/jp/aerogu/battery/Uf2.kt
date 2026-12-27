@@ -7,8 +7,8 @@ import java.nio.ByteOrder
 object Uf2 {
     private const val NRF52840 = 0xADA52840.toInt()
 
-    /** Below this is the SoftDevice, from 0xF4000 the bootloader. */
-    private val APPLICATION = 0x26000L until 0xF4000L
+    /** Below this is the SoftDevice, from 0xEC000 the stored settings and pairings. */
+    private val APPLICATION = 0x26000L until 0xEC000L
 
     /** @return what is wrong, or null when the file is good */
     fun check(data: ByteArray): String? {

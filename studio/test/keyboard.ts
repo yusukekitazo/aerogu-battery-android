@@ -5,7 +5,7 @@ import { bytesField, deframer, fields, frame, varintField } from "../src/wire";
 const NAMES: Record<string, string> = { kp: "Key Press", trans: "Transparent", mo: "Momentary Layer", lt: "Layer-Tap", mt: "Mod-Tap", bt: "Bluetooth", mkp: "Mouse Key Press", sk: "Sticky Key", bootloader: "Bootloader", studio_unlock: "Studio Unlock" };
 
 /** A keyboard running firmware built from `source`. */
-export function keyboard(source: string, locked = false) {
+export function keyboard(source: string, locked = false, version = "a7e3ff5") {
   const labels = [...Object.keys(NAMES)];
   const id = (l: string) => { if (!labels.includes(l)) labels.push(l); return labels.indexOf(l) + 100; };
   const defines = sourceDefines(source);
@@ -28,7 +28,8 @@ export function keyboard(source: string, locked = false) {
     }
     if (call.no === 4 && r.no === 1) return reply(n.value, 4, bytesField(1, bytesField(1, labels.flatMap((_, i) => (i + 100 < 128 ? [i + 100] : [((i + 100) & 127) | 128, 1])))));
     if (call.no === 4 && r.no === 2) { const i = fields(r.bytes!)[0].value; const l = labels[i - 100]; return reply(n.value, 4, bytesField(2, [...varintField(1, i), ...bytesField(2, new TextEncoder().encode(NAMES[l] ?? l.toUpperCase()))])); }
-    if (call.no === 100 && r.no === 1) return reply(n.value, 100, bytesField(1, bytesField(1, [...varintField(1, 3), ...bytesField(2, new TextEncoder().encode("cormoran__devtool"))])));
+    if (call.no === 100 && r.no === 1) return reply(n.value, 100, bytesField(1, ["cormoran__devtool", "zmk__device_info"].flatMap((name, i) => bytesField(1, [...varintField(1, i + 3), ...bytesField(2, new TextEncoder().encode(name))]))));
+    if (call.no === 100 && r.no === 2 && fields(r.bytes!)[0].value === 4) return reply(n.value, 100, bytesField(2, [...varintField(1, 4), ...bytesField(2, bytesField(2, bytesField(1, [...bytesField(3, new TextEncoder().encode(version)), ...bytesField(8, new TextEncoder().encode("2026-12-19T03:00:00Z"))])))]));
     reply(n.value, call.no, varintField(r.no, 1));
   });
   const t: ByteTransport = { label: "x", abortController: new AbortController(), readable: new ReadableStream({ start: (x) => { c = x; } }), writable: new WritableStream({ write: feed }) };

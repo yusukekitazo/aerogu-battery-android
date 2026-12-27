@@ -75,7 +75,7 @@ test("build wait: tolerates lost connections, gives up when nothing starts", asy
 });
 
 test("artifact and half selection", async () => {
-  assert.equal(await firmwareArtifact(async () => ok({ artifacts: [{ id: 1, name: "log", expired: false }, { id: 2, name: "firmware", expired: false }] }), "r", 1), 2);
+  assert.deepEqual(await firmwareArtifact(async () => ok({ artifacts: [{ id: 1, name: "log", expired: false }, { id: 2, name: "firmware", expired: false, digest: "sha256:ab" }] }), "r", 1), { id: 2, digest: "sha256:ab" });
   await assert.rejects(firmwareArtifact(async () => ok({ artifacts: [{ id: 2, name: "firmware", expired: true }] }), "r", 1), FlowError);
   const a34 = ["aerogu34_left.uf2", "aerogu34_right.uf2", "aerogu34_right_prospector.uf2", "settings_reset.uf2"];
   assert.equal(centralFile(a34), "aerogu34_right.uf2");
