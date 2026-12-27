@@ -20,12 +20,17 @@ data class Slot(
 ) {
     val unstable: Boolean get() = BatteryState.isUnstable(history)
 
-    val text: String
+    val low: Boolean get() = !unstable && percent != null && percent <= BatteryState.LOW
+
+    /** Value without the label, for layouts that show the label separately. */
+    val value: String
         get() = when {
-            unstable -> "$label 測定不安定"
-            percent == null -> "$label --"
-            else -> "$label $percent%"
+            unstable -> "測定不安定"
+            percent == null -> "--"
+            else -> "$percent%"
         }
+
+    val text: String get() = "$label $value"
 }
 
 /** Pure state logic, kept free of Android classes so it can be unit tested. */
@@ -34,6 +39,8 @@ object BatteryState {
 
     /** A battery does not move this much within the window in normal use. */
     const val UNSTABLE_RANGE = 20
+
+    const val LOW = 20
 
     private const val MAX_SAMPLES = 20
 

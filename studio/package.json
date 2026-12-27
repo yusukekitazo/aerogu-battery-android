@@ -1,0 +1,16 @@
+{
+  "name": "aerogu-studio",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "esbuild src/apply.ts --bundle --minify --target=chrome110 --outfile=../app/src/main/assets/apply/apply.js",
+    "test": "esbuild test/*.test.ts --bundle --platform=node --format=esm --outdir=.test && node --test .test/*.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

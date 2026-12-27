@@ -8,10 +8,37 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  pages:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Allow the npm packages that live on GitHub
+        run: |
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global --add url."https://github.com/".insteadOf "git@github.com:"
+      - name: Tests and keymap screen
+        working-directory: studio
+        run: npm ci --no-audit --no-fund && npm run typecheck && npm test && npm run build
+      - name: DYA Studio
+        run: studio/dya/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pages
+          path: app/src/main/assets
+          retention-days: 7
+
+  check:
+    needs: pages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: pages
+          path: app/src/main/assets
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -33,6 +60,10 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: pages
+          path: app/src/main/assets
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

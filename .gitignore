@@ -9,3 +9,8 @@ local.properties
 *.iml
 .kotlin/
 *.p12
+studio/node_modules/
+studio/.test/
+studio/.dya/
+app/src/main/assets/studio/
+app/src/main/assets/apply/apply.js

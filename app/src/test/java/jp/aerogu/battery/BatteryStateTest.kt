@@ -31,6 +31,13 @@ class BatteryStateTest {
     }
 
     @Test
+    fun lowFromTwentyPercent() {
+        val slots = run(Triple(0L, 20, 21))
+        assertEquals(listOf(true, false), slots.map { it.low })
+        assertFalse(run(Triple(0L, 89, 84), Triple(minute, 89, 5))[1].low)
+    }
+
+    @Test
     fun oldSamplesLeaveTheWindow() {
         val slots = run(Triple(0L, 89, 40), Triple(31 * minute, 88, 84))
         assertEquals("R 84%", slots[1].text)

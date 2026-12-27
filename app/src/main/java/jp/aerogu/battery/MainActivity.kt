@@ -7,8 +7,10 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
-import android.view.WindowInsets
+import android.view.View
+import android.view.Window
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -26,9 +28,11 @@ class MainActivity : Activity() {
     private lateinit var devices: LinearLayout
     private lateinit var readButton: Button
     private lateinit var details: TextView
+    private lateinit var resumeButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
         store = BatteryStore(this)
 
         val pad = (20 * resources.displayMetrics.density).toInt()
@@ -52,22 +56,18 @@ class MainActivity : Activity() {
         values = text(28f)
         status = text(15f)
         readButton = button("残量を読む") { read() }
+        button("キーマップを編集（DYA Studio）") { open(StudioActivity::class.java) }
+        resumeButton = button("FWへの反映の続き") { open(ApplyActivity::class.java) }
         button("ホーム画面にウィジェットを追加") { addWidget() }
         text(16f).text = "使うキーボード"
         devices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(devices)
         details = text(13f).apply { setTextIsSelectable(true) }
 
-        // Android 15+ draws apps behind the status bar: keep the content clear.
         val scroll = ScrollView(this).apply { addView(root) }
-        scroll.setOnApplyWindowInsetsListener { view, insets ->
-            val bars = insets.getInsets(
-                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-            )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            WindowInsets.CONSUMED
-        }
         setContentView(scroll)
+        BundledWeb.fitSystemBars(this, scroll)
+        BatteryJob.schedule(this)
 
         if (!BatteryReader.hasPermission(this)) {
             requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 1)
@@ -88,7 +88,16 @@ class MainActivity : Activity() {
         BatteryWidget.render(this)
     }
 
+    private fun open(screen: Class<out Activity>) {
+        if (store.address == null || !BatteryReader.hasPermission(this)) {
+            status.text = "先に下から使うキーボードを選んでください。"
+            return
+        }
+        startActivity(Intent(this, screen))
+    }
+
     private fun showValues() {
+        resumeButton.visibility = if (store.job != null) View.VISIBLE else View.GONE
         val slots = store.slots
         values.text = if (slots.isEmpty()) "L --   R --" else slots.joinToString("   ") { it.text }
     }

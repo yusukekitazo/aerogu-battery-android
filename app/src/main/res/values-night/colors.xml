@@ -4,4 +4,6 @@
     <color name="widget_text">#FFF5F5F5</color>
     <color name="widget_text_old">#80F5F5F5</color>
     <color name="widget_text_status">#B3F5F5F5</color>
+    <color name="widget_low">#FFFF8A80</color>
+    <color name="widget_bar">#FF6FD18A</color>
 </resources>

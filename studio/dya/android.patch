@@ -1,0 +1,141 @@
+diff --git a/index.html b/index.html
+index 620b7b6..55cfb19 100644
+--- a/index.html
++++ b/index.html
+@@ -17,21 +17,6 @@
+     <meta property="og:url" content="https://studio.dya.cormoran.works/" />
+     <meta name="twitter:card" content="summary_large_image" />
+     <meta name="twitter:site" content="@cormoran707" />
+-    <script>
+-      const GA_ID = "%VITE_GOOGLE_ANALYTICS_ID%";
+-      const s = document.createElement("script");
+-      s.src = `https://www.googletagmanager.com/gtag/js?id=${GA_ID}`;
+-      s.async = true;
+-      document.head.appendChild(s);
+-
+-      window.dataLayer = window.dataLayer || [];
+-      function gtag() {
+-        dataLayer.push(arguments);
+-      }
+-      gtag("js", new Date());
+-
+-      gtag("config", GA_ID);
+-    </script>
+     <meta charset="UTF-8" />
+     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+diff --git a/src/components/DeviceConnection.tsx b/src/components/DeviceConnection.tsx
+index 46a656c..c051edb 100644
+--- a/src/components/DeviceConnection.tsx
++++ b/src/components/DeviceConnection.tsx
+@@ -8,7 +8,7 @@ import {
+   connectToPairedSerial,
+ } from "@cormoran/zmk-studio-react-hook";
+ import type { UseZMKAppOptions } from "@cormoran/zmk-studio-react-hook";
+-import { connect as connectBLE } from "@zmkfirmware/zmk-studio-ts-client/transport/gatt";
++import { connect as connectBLE, isAndroidHost } from "../android/androidHost";
+ import { connect as connectUSB } from "../lib/transport/usb";
+ import { connect as connectDemo } from "../lib/transport/demo";
+ import {
+@@ -142,8 +142,13 @@ export function DeviceConnectionProvider({
+       setIsReconnecting(false);
+     };
+ 
+-    const method = savedConnectionMethod() === "demo" ? "demo" : "serial";
++    const method = isAndroidHost()
++      ? "ble"
++      : savedConnectionMethod() === "demo"
++        ? "demo"
++        : "serial";
+     const reconnect = async () => {
++      if (method === "ble") return connectBLE();
+       if (method === "demo") return connectDemo();
+ 
+       const ports = await getPairedSerialPorts();
+@@ -190,7 +195,7 @@ export function DeviceConnectionProvider({
+           );
+         } catch (error) {
+           if (!cancelledState.current) {
+-            console.warn("Auto-reconnect to paired serial port failed:", error);
++            console.warn("Auto-reconnect failed:", error);
+           }
+         } finally {
+           if (!cancelledState.current) {
+diff --git a/src/pages/KeymapPage.tsx b/src/pages/KeymapPage.tsx
+index 4893268..801d588 100644
+--- a/src/pages/KeymapPage.tsx
++++ b/src/pages/KeymapPage.tsx
+@@ -82,6 +82,11 @@ import {
+   formatLayerScope,
+ } from "../components/macroCombo/comboUtils";
+ import { StatusDot } from "../components/EditStatusIndicator";
++import {
++  applyToFirmware,
++  canApply,
++  isAndroidHost,
++} from "../android/androidHost";
+ import { useInputStream } from "../hooks/useInputStream";
+ import { getAvailableLayouts, getLayoutLabel } from "../lib/keyboardLayouts";
+ import type { BehaviorBinding } from "../hooks/useKeymap";
+@@ -1085,27 +1090,41 @@ export function KeymapPage({
+                       }
+                     }}
+                   />
+-                  <ResponsiveButton
+-                    label={t("Save")}
+-                    title={t(
+-                      "Save the currently applied keymap so it is kept after the keyboard restarts",
+-                    )}
+-                    className="btn-electric text-sm flex items-center gap-1.5"
+-                    onClick={handleSave}
+-                    disabled={
+-                      isSaving ||
+-                      !hasUnsavedChanges ||
+-                      keymap.isLoading ||
+-                      runtimeSaveBlocked ||
+-                      Boolean(comboEditor.validationError && showComboEditor)
+-                    }
+-                  >
+-                    {isSaving ? (
+-                      <IconLoader2 size={16} className="animate-spin" />
+-                    ) : (
++                  {isAndroidHost() ? (
++                    <button
++                      type="button"
++                      className="btn-electric text-sm flex items-center gap-1.5"
++                      onClick={() =>
++                        applyToFirmware(keymap, connection.deviceName ?? "")
++                      }
++                      disabled={!canApply(keymap)}
++                    >
+                       <IconDeviceFloppy size={16} />
+-                    )}
+-                  </ResponsiveButton>
++                      {canApply(keymap) ? "FWに反映" : "読み込み中"}
++                    </button>
++                  ) : (
++                    <ResponsiveButton
++                      label={t("Save")}
++                      title={t(
++                        "Save the currently applied keymap so it is kept after the keyboard restarts",
++                      )}
++                      className="btn-electric text-sm flex items-center gap-1.5"
++                      onClick={handleSave}
++                      disabled={
++                        isSaving ||
++                        !hasUnsavedChanges ||
++                        keymap.isLoading ||
++                        runtimeSaveBlocked ||
++                        Boolean(comboEditor.validationError && showComboEditor)
++                      }
++                    >
++                      {isSaving ? (
++                        <IconLoader2 size={16} className="animate-spin" />
++                      ) : (
++                        <IconDeviceFloppy size={16} />
++                      )}
++                    </ResponsiveButton>
++                  )}
+                 </>
+               )}
+             </div>

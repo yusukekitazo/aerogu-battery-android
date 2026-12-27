@@ -26,8 +26,8 @@ android {
         // No BLUETOOTH_SCAN and no location permission are used.
         minSdk = 31
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0-stage2"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     signingConfigs {
@@ -60,6 +60,14 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+}
+
+// Built by studio/ (see .github/workflows/build.yml), not kept in the repository.
+val pages = listOf("studio/index.html", "apply/apply.js").map { file("src/main/assets/$it") }
+tasks.named("preBuild") {
+    doFirst {
+        pages.forEach { check(it.exists()) { "$it is missing: run studio/dya/build.sh and npm run build in studio/" } }
     }
 }
 

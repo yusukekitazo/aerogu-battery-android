@@ -76,7 +76,7 @@ class BatteryReader(context: Context) {
     /** Call on the main thread. [done] is always called exactly once. */
     fun read(address: String, timeoutMs: Long, done: (ReadOutcome) -> Unit) {
         this.address = address
-        if (busy) {
+        if (busy || StudioLink.active > 0) {
             done(ReadOutcome(address, emptyList(), 0, 0, "読み取り中です"))
             return
         }
