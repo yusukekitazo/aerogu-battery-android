@@ -1,6 +1,7 @@
 // The app's screens. State lives in `s`; every change redraws the screen.
 import { connectNative } from "./ble";
-import { enterBootloader } from "./bootloader";
+import { commitOf, enterBootloader, readBuild } from "./bootloader";
+import { FirmwareError, roleOf, serialDfu, uf2ToImage, type FirmwareImage } from "./firmware";
 import {
   centralFile, commitFiles, commitMessage, firmwareArtifact, FlowError, goodRuns, listKeymaps, listRepos, loadProject,
   otherFile, selectable, sideOf, waitForBuild, type Github, type Loaded, type Reply, type Repo, type Target,
@@ -8,13 +9,14 @@ import {
 import type { Mismatch } from "./keymap";
 import { Live, LiveError } from "./live";
 import { Project, type Change, type Files, type Key, type Macro, type Setting } from "./model";
+import { decode, isBootloader, isKeyboard, Usb, type UsbDevice } from "./usb";
 import { cap, describe, groups, holdChoices, MODS, readKey, writeKey } from "./picker";
 
 /** Implemented by AppBridge.kt. */
 interface NativeApp {
   info(): string;
   select(address: string, name: string): void;
-  save(address: string, key: "target" | "job" | "project", json: string): void;
+  save(address: string, key: "target" | "job" | "project" | "versions", json: string): void;
   setToken(token: string): void;
   openUrl(url: string): void;
   addWidget(): void;
@@ -26,15 +28,24 @@ declare const AeroguApp: NativeApp;
 
 interface Slot { label: string; percent: number | null; fresh: boolean; low: boolean; unstable: boolean; timeMs: number }
 /** Survives closing the app, so that a running build is picked up again. */
-interface Job { commit?: string; undo?: { files: Files; entries: Loaded["entries"] }; run?: number; both?: boolean; flash?: string[] }
+interface Job { commit?: string; undo?: { files: Files; entries: Loaded["entries"] }; run?: number; title?: string; time?: string; halves?: Halves; clean?: boolean; flash?: Flash[] }
+type Side = "left" | "right";
+type Halves = "both" | "central" | "other";
+/** One half to write. `id`: the serial number of the half this was started on. */
+interface Flash { file: string; central: boolean; id?: string }
+/** What a half runs. `checked`: read back from the keyboard, not only written by this app. */
+interface Version { sha: string; title: string; time: string; checked: boolean; id?: string }
+interface Build { id: number; sha: string; title: string; time: string }
 interface Saved { loaded: Loaded; edited: Files }
 interface Info {
   dark: boolean;
   permission: boolean; bluetooth: boolean; devices: { address: string; name: string }[]; address: string | null; name: string;
   hasToken: boolean; slots: Slot[]; target: Target | null; job: Job | null; project: Saved | null;
+  versions: Partial<Record<Side, Version>> | null;
 }
 type Screen =
-  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" }
+  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" }
+  | { at: "update"; build: Build; halves: Halves; clean: boolean }
   | { at: "combo"; id: string | null; positions: number[]; binding: string | null }
   | { at: "macro"; label: string | null; name: string; steps: string[]; pick: number | null }
   | { at: "gesture"; pattern: string };
@@ -52,16 +63,18 @@ let info = JSON.parse(AeroguApp.info()) as Info;
 const s = {
   screen: { at: "home" } as Screen,
   layer: 0, key: 0, group: "文字", list: "コンボ" as "コンボ" | "マクロ",
-  loading: "", error: "", notice: "", reading: false,
+  loading: "", error: "", notice: "", good: "", reading: false,
   live: "off" as "off" | "connecting" | "on" | "failed", liveNote: "",
   mismatches: null as Mismatch[] | null,
   repos: null as Repo[] | null, paths: null as { repo: Repo; paths: string[] } | null,
-  runs: null as Awaited<ReturnType<typeof goodRuns>> | null,
-  progress: null as null | { step: number; title: string; detail: string; choices?: { label: string; run: () => void; main?: boolean }[]; done?: boolean },
+  runs: null as Build[] | null, versionRead: false,
+  file: null as { name: string; size: number; central: boolean | null } | null,
+  progress: null as null | { step: number; title: string; detail: string; percent?: number; choices?: { label: string; run: () => void; main?: boolean }[]; done?: boolean },
 };
 let project: Project | null = null;
 let loaded: Loaded | null = null;
 let live: Live | null = null;
+const usb = new Usb((kind, argument) => call(kind, argument));
 
 // --- drawing ----------------------------------------------------------------
 type Child = Node | string | null | undefined | false | Child[];
@@ -82,7 +95,7 @@ const div = (className: string, ...c: Child[]) => el("div", { className }, ...c)
 const p = (text: string, className = "") => el("p", { className }, text);
 const btn = (text: Child, onclick: () => void, className = "wide", extra: Record<string, unknown> = {}) => el("button", { type: "button", className, onclick, ...extra }, text);
 const svg = (d: string) => { const t = document.createElement("template"); t.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`; return t.content.firstChild!; };
-const go = (screen: Screen) => { s.screen = screen; s.notice = ""; draw(true); void entered(); };
+const go = (screen: Screen) => { s.screen = screen; s.notice = ""; s.good = ""; draw(true); void entered(); };
 const top = (eyebrow: string, title: string, action?: Child, lead?: string) => div("top", div("", el("p", { className: "eyebrow" }, eyebrow), el("h1", null, title), !!lead && p(lead, "lead")), action);
 const label = (text: string) => div("section-label", text);
 const chip = (text: string, tone = "") => el("span", { className: `chip ${tone}` }, text);
@@ -238,7 +251,7 @@ async function tryKey(layer: number, position: number) {
   if (s.screen.at === "keys") draw();
 }
 
-function stopLive() { live?.close(); live = null; if (s.live !== "failed") s.live = "off"; }
+function stopLive() { quiet?.abort(); quiet = null; live?.close(); live = null; if (s.live !== "failed") s.live = "off"; }
 
 async function startLive() {
   if (live?.open || s.live === "connecting" || !project || !info.address || !info.permission) return;
@@ -267,8 +280,8 @@ async function entered() {
   if (s.screen.at === "keys") void startLive(); else stopLive();
   if (s.screen.at === "home") void readBattery();
   if (s.screen.at === "history" && info.target) {
-    s.runs = null; s.error = "";
-    try { s.runs = await goodRuns(gh, info.target); } catch (e) { s.error = message(e); }
+    s.error = "";
+    try { await loadBuilds(); } catch (e) { s.error = message(e); }
     draw();
   }
 }
@@ -304,6 +317,8 @@ async function reload(dropEdits = false) {
     project.layers(); // fails here, not in the middle of a screen
     if (moved && !dropEdits) s.notice = "GitHubのファイルがほかで変わっていたため、反映前の変更を取り消しました。";
     persist();
+    await loadBuilds().catch(() => {});
+    if (info !== mine) return;
   } catch (e) { if (info !== mine) return; s.error = message(e); }
   s.loading = ""; draw();
 }
@@ -319,6 +334,44 @@ async function useRepo(repo: Repo): Promise<boolean> {
 function setTarget(t: Target | null) { info.target = t; s.repos = null; s.paths = null; AeroguApp.save(info.address!, "target", JSON.stringify(t)); }
 function setJob(j: Job | null) { info.job = j; AeroguApp.save(info.address!, "job", JSON.stringify(j)); }
 
+/** ZMK reports the half without the keymap as L; until a file was chosen the other one is the right. */
+const centralSide = (): Side => sideOf(info.target?.file ?? "") ?? "right";
+const other = (x: Side): Side => (x === "left" ? "right" : "left");
+const sideWord = (x: Side) => (!isSplit() ? "キーボード" : x === "left" ? "左手" : "右手");
+const isSplit = () => info.slots.length !== 1;
+function setVersion(side: Side, v: Version) { info.versions = { ...info.versions, [side]: v }; AeroguApp.save(info.address!, "versions", JSON.stringify(info.versions)); }
+
+/** Newest first. Failing is fine: everything else works without it. */
+async function loadBuilds() {
+  const mine = info;
+  const runs = await goodRuns(gh, info.target!);
+  if (info === mine) s.runs = runs.map((x) => ({ id: x.id, sha: x.head_sha, title: x.display_title, time: x.created_at }));
+}
+
+let quiet: AbortController | null = null;
+/** Asks the connected half which firmware it runs, and compares with what was written last. */
+async function readVersion() {
+  if (s.versionRead || s.screen.at !== "home" || s.progress || !info.slots.some((x) => x.fresh)) return;
+  const mine = info, side = centralSide();
+  try {
+    const transport = await connectNative();
+    if (info !== mine || s.screen.at !== "home" || s.progress) return transport.abortController.abort();
+    quiet = transport.abortController;
+    const b = await readBuild(transport);
+    quiet.abort(); quiet = null;
+    if (!b || info !== mine) return;
+    s.versionRead = true;
+    const sha = commitOf(b.version) ?? "", before = info.versions?.[side];
+    const known = s.runs?.find((x) => same(x.sha, sha));
+    if (before && !before.checked && before.sha) {
+      s.notice = same(before.sha, sha) ? "" : `${sideWord(side)}はまだ前の版（${b.version}）で動いています。もう一度書き込んでください。`;
+      s.good = same(before.sha, sha) ? `${sideWord(side)}が新しい版で動いていることを、キーボードから読んで確かめました。` : "";
+    }
+    setVersion(side, { sha, title: known?.title ?? b.version, time: known?.time ?? b.time, checked: true, id: before?.id });
+    if (s.screen.at === "home") draw();
+  } catch { /* not connected right now: the last known version stays */ }
+}
+
 async function readBattery() {
   if (s.reading || !info.address || !info.permission) return;
   s.reading = true;
@@ -327,6 +380,7 @@ async function readBattery() {
   if (info !== mine) return;
   s.reading = false; info.slots = r.slots;
   if (s.screen.at === "home") draw();
+  void readVersion();
 }
 
 // --- screens --------------------------------------------------------------------
@@ -340,9 +394,21 @@ function batteryView() {
       picture(ids, pct ?? 0, !!slot?.low),
       div("half-foot", el("strong", null, name)),
       el("span", { className: "pct" }, pct === null ? "--" : `${pct}%`),
-      div(`bar ${slot?.low ? "low" : ""}`, el("div", { style: { width: `${pct ?? 0}%` } })));
+      div(`bar ${slot?.low ? "low" : ""}`, el("div", { style: { width: `${pct ?? 0}%` } })),
+      info.hasToken && versionView(letter === "L" ? "left" : "right"));
   };
   return div("halves", half(sides.left, "L", "LEFT", "左手"), half(sides.right, "R", "RIGHT", "右手"));
+}
+
+const latest = (): Build | null => s.runs?.[0] ?? null;
+const same = (a: string, b: string) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
+const isLatest = (side: Side) => { const v = info.versions?.[side], l = latest(); return !!v && !!l && same(v.sha, l.sha); };
+const day = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }); };
+function versionView(side: Side) {
+  const v = info.versions?.[side];
+  return div("version",
+    div("half-head", el("span", { className: "label" }, "FW"), v && latest() ? (isLatest(side) ? chip("最新", "ok") : v.sha ? chip("新しい版あり", "now") : null) : null),
+    el("span", { className: "note" }, v ? [day(v.time) || v.title, v.sha && ` · ${v.sha.slice(0, 7)}`] : "まだ分かりません"));
 }
 
 /** One half in its case. Lit from the thumb row upwards, like a glass filling up. */
@@ -368,6 +434,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     return [
       top("ZMK Keyboard", "キーボード"),
       s.notice && p(s.notice, "notice"),
+      s.good && p(s.good, "notice good"),
       s.error && p(s.error, "notice bad"),
       div("card",
         div("card-head", el("h2", null, info.name, status), btn("切り替え", () => go({ at: "devices" }), "ghost")),
@@ -377,13 +444,14 @@ const views: Record<Screen["at"], () => Child[]> = {
       s.repos && div("card", label("REPOSITORY"), el("h2", null, `${info.name} のリポジトリを選ぶ`), div("list", s.repos.map((r) => row(r.full_name, "", () => void (async () => { s.loading = "読み込み中"; draw(); try { if (await useRepo(r)) { s.loading = ""; await reload(); } } catch (e) { s.error = message(e); s.loading = ""; draw(); } })())))),
       s.paths && div("card", label("KEYMAP"), el("h2", null, "キーマップのファイルを選ぶ"), div("list", s.paths.paths.map((path) => row(path, "", () => { setTarget({ repo: s.paths!.repo.full_name, branch: s.paths!.repo.default_branch, path }); void reload(); })))),
       (!!info.job || !!project || !!s.loading) && div("card", label("UPDATE"),
-        info.job ? [p("FWへの反映が途中で止まっています。"), btn("続きから進める", () => void resume(), "wide primary")]
+        info.job ? [p("FWへの反映が途中で止まっています。"), btn("続きから進める", () => void resume(), "wide primary"), btn("やめる", () => { setJob(null); draw(); }, "wide")]
           : n > 0 ? [div("", p("まだFWに入れていない変更", "note"), el("p", { className: "count" }, String(n), el("small", null, "か所"))), btn("FWに反映する", () => go({ at: "review" }), "wide primary")]
-          : p(s.loading || "変更はありません。キーや設定を変えると、ここからFWに反映できます。", "note")),
+          : updateView()),
       div("card", label("SETTINGS"), div("list",
         !!s.mismatches?.length && row("本体に残った設定", `${s.mismatches.length}か所`, () => go({ at: "stored" })),
         sleepMinutes !== undefined && row("スリープ", sleepMinutes ? `${sleepMinutes}分` : "なし", () => go({ at: "sleep" })),
         info.target && row("前のFWに戻す", "", () => go({ at: "history" })),
+        row("手元のFWファイルを書き込む", ".uf2", () => go({ at: "file" })),
         info.target && row("GitHubから読み込み直す", info.target.repo.split("/")[1], () => void reload()),
         info.hasToken && row("アクセスキー", "登録済み", () => go({ at: "token" })),
         row("ウィジェットを追加", "", () => AeroguApp.addWidget()))),
@@ -395,7 +463,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     !!info.devices.length && div("card", label("PAIRED"), div("list", info.devices.map((d) => row(d.name, d.address === info.address ? "使用中" : "", () => {
       AeroguApp.select(d.address, d.name);
       info = JSON.parse(AeroguApp.info()) as Info;
-      Object.assign(s, { mismatches: null, repos: null, paths: null, layer: 0, key: 0, error: "", live: "off", loading: "", reading: false, progress: null, notice: "" });
+      Object.assign(s, { mismatches: null, repos: null, paths: null, layer: 0, key: 0, error: "", live: "off", loading: "", reading: false, progress: null, notice: "", runs: null, versionRead: false, file: null });
       restore(); go({ at: "home" }); void reload();
     })))),
     p("ペアリング済みの機器が出ます。新しいキーボードは、先にスマホのBluetooth設定でペアリングしてください。", "note"),
@@ -434,7 +502,7 @@ const views: Record<Screen["at"], () => Child[]> = {
       div("case keys", board(compact(allKeys()), "", (i) => capView(now[i], `${now[i] !== was[i] ? "edited" : ""} ${i === s.key ? "on" : ""}`, i, () => { s.key = i; draw(); }), 3)),
       s.live === "failed"
         ? div("card-head", p(state, "notice"), btn("つなぎ直す", () => { s.live = "off"; void startLive(); }, "ghost"))
-        : p(s.liveNote || state, s.liveNote ? "warn" : "note"),
+        : p(s.liveNote || state, s.liveNote ? "notice" : "note"),
       div("card",
         div("card-head", el("h2", null, say(binding), chip(place(s.key))), binding !== was[s.key] && btn("元に戻す", () => { if (edit(() => project!.setKey(s.layer, s.key, was[s.key]))) void tryKey(s.layer, s.key); }, "ghost")),
         s.error && p(s.error, "notice bad"),
@@ -559,10 +627,64 @@ const views: Record<Screen["at"], () => Child[]> = {
     p("キーボードに書き込むFWだけを選びます。GitHubの内容は変わりません。", "note"),
     s.error && p(s.error, "notice bad"),
     !s.runs && !s.error && p("読み込み中", "note"),
-    !!s.runs?.length && div("card", label("BUILDS"), div("list", s.runs.map((r) => row(r.display_title, new Date(r.created_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }), () => ask(
-      "このFWを書き込みますか？", r.display_title, "書き込む", () => { setJob({ commit: r.head_sha, run: r.id }); void run(download); }))))),
+    !!s.runs?.length && div("card", label("BUILDS"), div("list", s.runs.map((b) => row(b.title, day(b.time), () => go({ at: "update", build: b, halves: "both", clean: false }))))),
   ],
+  update() {
+    const u = s.screen as Extract<Screen, { at: "update" }>;
+    const c = centralSide(), names: [Halves, string][] = [["both", "両手"], ["central", sideWord(c)], ["other", sideWord(other(c))]];
+    const newest = u.build.id === latest()?.id;
+    return [
+      back({ at: newest ? "home" : "history" }, newest ? "最新にする" : "このFWを書き込む"),
+      div("card", label("FIRMWARE"),
+        div("", p(newest ? "最新の版" : "選んだ版", "note"), el("p", { className: "count" }, u.build.sha.slice(0, 7)), p(`${day(u.build.time)}　${u.build.title}`, "note"))),
+      isSplit() && div("card", label("HALVES"), div("seg", names.map(([h, name]) => btn(name, () => { u.halves = h; draw(); }, "", { "aria-pressed": u.halves === h }))),
+        p(u.halves === "both" ? `${sideWord(c)} → ${sideWord(other(c))}の順に書き込みます。${sideWord(other(c))}は、書き込みモードにする操作が必要です。`
+          : u.halves === "central" ? "書き込みモードへの切り替えも自動です。" : `${sideWord(other(c))}を書き込みモードにする操作が必要です。`, "note")),
+      u.halves !== "other" && div("card", label("OPTIONS"), div("list", btn(["本体に残ったキーの割り当ても消す", div("switch")], () => { u.clean = !u.clean; draw(); }, "row", { role: "switch", "aria-checked": u.clean })),
+        p("キーがおかしくなって戻らないときに使います。ペアリングは消えません。", "note")),
+      btn("更新する", () => { setJob({ commit: u.build.sha, run: u.build.id, title: u.build.title, time: u.build.time, halves: isSplit() ? u.halves : "central", clean: u.clean && u.halves !== "other" }); firstStep = 1; void run(download); }, "wide primary"),
+    ];
+  },
+  file() {
+    const f = s.file, c = centralSide();
+    return [
+      back({ at: "home" }, "手元のFWファイル"),
+      p("作者から渡された .uf2 など、手元のファイルを書き込みます。中身を調べて、左右とボードが合わないものは止めます。", "note"),
+      s.error && p(s.error, "notice bad"),
+      f && div("card", label("FILE"), el("h2", null, f.name), div("list",
+        el("div", { className: "row" }, el("span", null, "大きさ"), el("span", null, `${Math.round(f.size / 1024)} KB`)),
+        el("div", { className: "row" }, el("span", null, "書き込む手"), el("span", null, !isSplit() ? "キーボード" : sideWord(f.central ? c : other(c)))))),
+      f && btn("書き込む", () => { setJob({ title: f.name, flash: [{ file: f.name, central: !!f.central }] }); void run(flash); }, "wide primary"),
+      btn(f ? "ほかのファイルを選ぶ" : "ファイルを選ぶ", () => void pickFile(), f ? "wide" : "wide primary"),
+    ];
+  },
 };
+
+function updateView(): Child[] {
+  const l = latest(), sides: Side[] = isSplit() ? ["left", "right"] : [centralSide()];
+  if (s.loading || !l) return [p(s.loading || "変更はありません。キーや設定を変えると、ここからFWに反映できます。", "note")];
+  const old = sides.filter((x) => !isLatest(x)), done = !old.length;
+  const c = centralSide();
+  const halves: Halves = !isSplit() ? "central" : old.length === 1 ? (old[0] === c ? "central" : "other") : "both";
+  return [
+    div("", p("最新の版", "note"), el("p", { className: "count" }, l.sha.slice(0, 7)), p(`${day(l.time)}　${l.title}`, "note")),
+    done && p("キーボードは最新です。", "note"),
+    btn(done ? "入れ直す" : "最新にする", () => go({ at: "update", build: l, halves, clean: false }), done ? "wide" : "wide primary"),
+  ];
+}
+
+async function pickFile() {
+  s.error = ""; s.file = null; draw();
+  const r = await call<{ name?: string; size?: number; error?: string }>("pickFile");
+  if (r.error) s.error = r.error;
+  if (!r.name) return draw();
+  try {
+    const role = roleOf(await imageOf(r.name));
+    if (!role || /settings_?reset/i.test(r.name)) throw new FirmwareError("ZMKキーボードの左右どちらのFWか分かりません。設定を消すためのファイル（settings_reset）は、ペアリングも消えるので書き込めません。");
+    s.file = { name: r.name, size: r.size!, central: role === "central" };
+  } catch (e) { s.error = message(e); }
+  draw();
+}
 
 const needProject = (title: string): Child[] => [
   top("Setup", title),
@@ -588,35 +710,32 @@ async function clearStored() {
 }
 
 // --- to the keyboard ---------------------------------------------------------------
-const STEPS = ["GitHubを書き換える", "FWを作る", "書き込みモードにする", "ケーブルをさして書き込む"];
+const STEPS = ["GitHubを書き換える", "FWを用意する", "書き込みモードにする", "書き込む"];
+/** The first step that this piece of work needs. */
+let firstStep = 0;
 function progressView(): Child[] {
   const g = s.progress!, sides = split(allKeys());
   const state = (i: number) => (g.done || i < g.step ? "done" : i === g.step ? "now" : "wait");
   const words = { done: ["済み", "ok"], now: ["作業中", "now"], wait: ["待ち", ""] } as Record<string, [string, string]>;
   const both = flashing.filter((f) => f.side);
   return [
-    top("Firmware update", g.step >= 0 ? "FWに反映" : "お知らせ"),
+    top("Firmware update", g.step < 0 ? "お知らせ" : firstStep ? "FWを書き込む" : "FWに反映"),
     div("card",
       div("said", g.title),
       g.step === 3 && both.length === flashing.length && div("halves", both.map((f, i) => {
         const st = g.done || f.done ? "done" : both.findIndex((x) => !x.done) === i ? "now" : "wait";
-        return div(`half ${st}`, div("half-head", el("span", { className: "label" }, `0${i + 1} · ${f.side!.toUpperCase()}`), chip(...words[st])), picture(sides[f.side!], st === "done" ? 100 : 0));
+        return div(`half ${st}`, div("half-head", el("span", { className: "label" }, `0${i + 1} · ${f.side!.toUpperCase()}`), chip(...words[st])), picture(sides[f.side!], st === "done" ? 100 : st === "now" ? g.percent ?? 0 : 0), div("bar", el("div", { style: { width: `${st === "done" ? 100 : st === "now" ? g.percent ?? 0 : 0}%` } })));
       })),
       !!g.detail && div("message", g.detail),
-      g.step >= 0 && div("steps", STEPS.map((t, i) => div(state(i), el("span", { className: "label" }, `0${i + 1}`), el("span", { className: "names" }, t), chip(...words[state(i)]))))),
+      g.step >= 0 && div("steps", STEPS.map((t, i) => i >= firstStep && div(state(i), el("span", { className: "label" }, `0${i + 1 - firstStep}`), el("span", { className: "names" }, t), chip(...words[state(i)]))))),
     g.choices && div("stack", g.choices.map((c) => btn(c.label, c.run, c.main ? "wide primary" : "wide"))),
   ];
 }
 /** The halves being written, for the pictures. */
-let flashing: { file: string; side: "left" | "right" | null; done: boolean }[] = [];
+let flashing: { file: string; side: Side | null; done: boolean }[] = [];
 const show = (step: number, title: string, detail = "") => { s.progress = { step, title, detail }; draw(); };
 (window as any).__aeroguProgress = (text: string) => { if (s.progress) { s.progress.detail = text; draw(); } };
 const finish = () => { s.progress = null; go({ at: "home" }); };
-
-function ask(title: string, detail: string, yes: string, run: () => void) {
-  s.progress = { step: -1, title, detail, choices: [{ label: yes, run, main: true }, { label: "やめる", run: () => { s.progress = null; draw(); } }] };
-  draw();
-}
 
 let running = false;
 async function run(work: () => Promise<void>) {
@@ -624,22 +743,24 @@ async function run(work: () => Promise<void>) {
   running = true;
   stopLive();
   try { await work(); } catch (e) {
+    if (e instanceof Cancelled) return finish();
     const job = info.job;
     s.progress = {
-      step: -1, title: "止まりました", detail: e instanceof FlowError ? e.message : `予期しないエラー: ${message(e)}`,
-      choices: [...(job ? [{ label: job.flash?.length ? "書き込みからやり直す" : "続きからやり直す", main: true, run: () => void resume() }, { label: "あきらめる", run: () => { setJob(null); finish(); } }] : []), { label: "ホームに戻る", run: finish }],
+      step: -1, title: "止まりました", detail: e instanceof FlowError || e instanceof FirmwareError || e instanceof LiveError ? e.message : `予期しないエラー: ${message(e)}`,
+      choices: [...(job ? [{ label: job.flash?.length ? "もう一度書き込む" : "続きからやり直す", main: true, run: () => void resume() }, { label: "あきらめる", run: () => { setJob(null); finish(); } }] : []), { label: "ホームに戻る", run: finish }],
     };
     draw();
   } finally { running = false; }
 }
 
 const publish = () => run(async () => {
+  firstStep = 0;
   const list = changes(), p0 = project!, before = loaded!;
   show(0, "GitHubを書き換えています");
   const files = Object.fromEntries(p0.dirty.map((f) => [f, p0.files[f]]));
   const undoFiles = Object.fromEntries(p0.dirty.map((f) => [f, before.files[f]]));
   const done = await commitFiles(gh, info.target!, files, before.entries, commitMessage(list));
-  setJob({ commit: done.commit, undo: { files: undoFiles, entries: done.entries }, both: p0.needsBothHalves });
+  setJob({ commit: done.commit, undo: { files: undoFiles, entries: done.entries }, halves: p0.needsBothHalves ? "both" : "central", title: commitMessage(list).split("\n")[0], time: new Date().toISOString() });
   await build();
 });
 
@@ -653,7 +774,8 @@ async function build() {
     // The edits are on GitHub now: they become the new starting point.
     const fresh = await loadProject(gh, info.target!);
     loaded = fresh; project = new Project(fresh.files, info.target!.path); persist();
-    setJob({ commit, run: r.id, both: info.job!.both });
+    await loadBuilds().catch(() => {});
+    setJob({ ...info.job, undo: undefined, run: r.id });
     return download();
   }
   if (undo) await commitFiles(gh, info.target!, undo.files, undo.entries, "aeroguアプリ: FWを作れなかった変更を戻す");
@@ -662,61 +784,151 @@ async function build() {
 }
 
 async function download() {
+  if (info.job!.clean) {
+    show(1, "本体に残ったキーの割り当てを消しています");
+    const link = await Live.connect(true);
+    try { await link.clearStored(); } finally { link.close(); }
+    setJob({ ...info.job, clean: false });
+    s.mismatches = null;
+  }
   show(1, "FWをダウンロードしています");
-  const t = info.target!;
-  const artifact = await firmwareArtifact(gh, t.repo, info.job!.run!);
-  const { files, error } = await call<{ files: string[]; error?: string }>("download", { repo: t.repo, artifact });
+  const t = info.target!, job = info.job!, halves = job.halves ?? "central";
+  const artifact = await firmwareArtifact(gh, t.repo, job.run!);
+  const { files, error } = await call<{ files: string[]; error?: string }>("download", { repo: t.repo, artifact: artifact.id, digest: artifact.digest ?? null });
   if (error) throw new FlowError(error);
   const pick = (title: string, options: string[]) => new Promise<string>((resolve) => { s.progress = { step: 1, title, detail: "次からは自動で選びます。", choices: options.map((f) => ({ label: f, run: () => resolve(f) })) }; draw(); });
   const file = centralFile(files, t.file) ?? await pick("ボールのある側（スマホとつながる側）のFWを選んでください", selectable(files));
-  const other = info.job!.both ? otherFile(files, file) ?? t.other ?? await pick("反対側のFWを選んでください", selectable(files).filter((f) => f !== file)) : t.other;
-  setTarget({ ...t, file, other });
-  setJob({ ...info.job, flash: info.job!.both ? [file, other!] : [file] });
+  const second = halves === "central" ? t.other : otherFile(files, file) ?? t.other ?? await pick("反対側のFWを選んでください", selectable(files).filter((f) => f !== file));
+  const list: Flash[] = [...(halves !== "other" ? [{ file, central: true }] : []), ...(halves !== "central" ? [{ file: second!, central: false }] : [])];
+  // The contents tell the halves apart, whatever the files are called.
+  for (const f of list) {
+    const role = roleOf(await imageOf(f.file));
+    if (role && role !== (f.central ? "central" : "peripheral")) throw new FlowError(`${f.file} は反対の手のFWです。書き込みをやめました。`);
+  }
+  setTarget({ ...t, file, other: second });
+  setJob({ ...job, clean: false, flash: list });
   await flash();
 }
 
-const sideName = (file: string) => ({ left: "左手", right: "右手" })[sideOf(file)!] ?? "親機側";
+async function imageOf(file: string): Promise<FirmwareImage> {
+  const { data, error } = await call<{ data?: string; error?: string }>("image", { file });
+  if (!data) throw new FirmwareError(error ?? "FWのファイルを読めません");
+  return uf2ToImage(decode(data));
+}
+
+const half = (central: boolean): Side => (central ? centralSide() : other(centralSide()));
 
 /** Where the bootloader key is on one half, in words. */
-function bootloaderKey(side: string): string {
-  if (!project) return "";
-  for (const l of project.layers()) for (const [i, b] of l.bindings.entries()) if (b === "&bootloader" && place(i).startsWith(side[0])) return `${l.name}層で${place(i)}のキーを押すか、`;
+function bootloaderKey(side: Side): string {
+  if (!project || !isSplit()) return "";
+  for (const l of project.layers()) for (const [i, b] of l.bindings.entries()) if (b === "&bootloader" && place(i).startsWith(sideWord(side)[0])) return `${l.name}層で${place(i)}のキーを押すか、`;
   return "";
 }
 
-async function flash(): Promise<void> {
-  const [file, ...rest] = info.job!.flash!;
-  if (!flashing.some((f) => f.file === file && !f.done)) flashing = info.job!.flash!.map((f) => ({ file: f, side: sideOf(f), done: false }));
-  const side = sideName(file);
-  show(2, `${side}を書き込みモードにしています`, "ケーブルはまだささないでください。");
-  let entered = false;
-  if (file === info.target!.file) {
-    try {
-      const transport = await connectNative();
-      entered = await enterBootloader(transport);
-      transport.abortController.abort();
-    } catch { /* Not connected: the user does it by hand. */ }
+class Cancelled extends Error {}
+/** Shows a step until `poll` finds something or a choice is pressed. */
+async function wait<T, C extends string>(progress: NonNullable<typeof s.progress>, choices: { label: string; value: C; main?: boolean }[], poll: () => Promise<T | null>): Promise<T | C> {
+  let chosen: C | "cancel" | null = null;
+  s.progress = { ...progress, choices: [...choices.map((c) => ({ label: c.label, main: c.main, run: () => { chosen = c.value; } })), { label: "やめる", run: () => { chosen = "cancel"; } }] };
+  draw();
+  for (;;) {
+    const found = await poll();
+    if (chosen === "cancel") throw new Cancelled();
+    if (chosen !== null) return chosen;
+    if (found !== null) return found;
+    await sleep(400);
   }
-  if (!entered) await new Promise<void>((resolve) => {
-    s.progress = {
-      step: 2, title: `${side}を書き込みモードにしてください`, detail: `${bootloaderKey(side)}リセットボタンを素早く2回押します。${file === info.target!.file ? "ケーブルをさしていたら、抜いて「もう一度」を押すと自動で切り替わります。" : ""}`,
-      choices: [{ label: "切り替えた", run: resolve, main: true }, ...(file === info.target!.file ? [{ label: "もう一度", run: () => { running = false; void run(flash); } }] : [])],
-    };
-    draw();
-  });
-  show(3, `${side}にケーブルをさしてください`, "スマホとつなぐと、自動で書き込みます。最初の1回だけ、ドライブの使用許可が出ます。");
-  const result = await call<{ ok: boolean; message: string }>("flash", { file });
-  if (!result.ok) throw new FlowError(result.message);
-  flashing = flashing.map((f) => (f.file === file ? { ...f, done: true } : f));
+}
+
+const bootDevice = async (): Promise<UsbDevice | null> => (await usb.list()).find(isBootloader) ?? null;
+
+/** Asks the half with the keymap to restart into its bootloader: over the cable if it is in, else over Bluetooth. */
+async function askBootloader(): Promise<boolean> {
+  const cable = (await usb.list()).find((d) => isKeyboard(d) && d.serial);
+  for (const connect of [...(cable ? [() => usb.transport(cable)] : []), connectNative]) {
+    try {
+      const transport = await connect();
+      const ok = await enterBootloader(transport);
+      transport.abortController.abort();
+      if (ok) return true;
+    } catch { /* the next way, or by hand */ }
+  }
+  return false;
+}
+
+async function flash(): Promise<void> {
+  if (!info.job!.run) firstStep = 2;
+  const [item, ...rest] = info.job!.flash!;
+  if (!flashing.some((f) => f.file === item.file && !f.done)) flashing = info.job!.flash!.map((f) => ({ file: f.file, side: isSplit() ? half(f.central) : null, done: false }));
+  const side = half(item.central), word = sideWord(side);
+  const image = await imageOf(item.file);
+  let device = await bootDevice();
+  if (device) {
+    // Somebody put a half in its bootloader before: make sure which one it is.
+    if (isSplit() && !item.id) {
+      const answer = await wait({ step: 2, title: `今つないでいるのは${word}ですか？`, detail: "書き込みモードのキーボードが見つかりました。" }, [{ label: `はい、${word}です`, value: "yes", main: true }, { label: "いいえ", value: "no" }], async () => null);
+      if (answer === "no") device = null;
+    }
+  } else {
+    show(2, `${word}を書き込みモードにしています`);
+  }
+  let drive = false;
+  while (!device && !drive) {
+    const sent = item.central && !(await bootDevice()) && await askBootloader();
+    const answer = await wait<UsbDevice, "drive" | "again">(sent
+      ? { step: 3, title: `${word}にケーブルをさしてください`, detail: "スマホとつなぐと、自動で書き込みます。もうさしてあるときは、そのまま待ってください。" }
+      : { step: 2, title: `${word}を書き込みモードにして、ケーブルでつないでください`, detail: `${flashing.some((f) => f.done) ? "書き終わった手のケーブルを抜きます。" : ""}${bootloaderKey(side)}リセットボタンを素早く2回押します。つながると、自動で書き込みます。` },
+      [...(item.central && !sent ? [{ label: "もう一度、自動で切り替える", value: "again" as const }] : []), { label: "進まないとき：ドライブで書き込む", value: "drive" }], bootDevice);
+    if (answer === "drive") drive = true;
+    else if (answer !== "again") device = answer;
+  }
+  const id = device?.serial && !drive ? await writeSerial(device, item, image, word) : await writeDrive(item, word);
+  flashing = flashing.map((f) => (f.file === item.file ? { ...f, done: true } : f));
+  const job = info.job!;
+  setVersion(side, { sha: job.commit ?? "", title: job.title ?? item.file, time: job.time ?? "", checked: false, id: id || info.versions?.[side]?.id });
+  if (item.central) s.versionRead = false;
   if (rest.length) {
-    setJob({ ...info.job, flash: rest });
-    await new Promise<void>((resolve) => { s.progress = { step: 3, title: `${side}は終わりました`, detail: `ケーブルを抜いてください。次は${sideName(rest[0])}です。`, choices: [{ label: "抜いた", run: resolve, main: true }] }; draw(); });
+    setJob({ ...job, flash: rest });
     return flash();
   }
   setJob(null);
   s.mismatches = null;
-  s.progress = { step: 3, title: "終わりました", detail: "ケーブルを抜いて、変えたキーを押してみてください。", done: true, choices: [{ label: "ホームに戻る", run: finish, main: true }] };
+  s.progress = { step: 3, title: "完了", detail: `ケーブルを抜いてください。${item.central || flashing.length > 1 ? "Bluetoothでつながると、ホームで新しい版になったか確かめます。" : ""}`, done: true, choices: [{ label: "ホームに戻る", run: finish, main: true }] };
   draw();
+}
+
+/** Straight to the bootloader over its serial port. Returns the half's serial number. */
+async function writeSerial(device: UsbDevice, item: Flash, image: FirmwareImage, word: string): Promise<string> {
+  show(3, `${word}に書き込みます`, "「許可しますか」と出たら、OKを押してください。");
+  let line: Awaited<ReturnType<Usb["open"]>>;
+  try { line = await usb.open(device); } catch (e) { throw new FlowError(message(e)); }
+  try {
+    const wrong = isSplit() && line.id && info.versions?.[other(half(item.central))]?.id === line.id;
+    if (wrong) throw new FlowError(`つながっているのは${sideWord(other(half(item.central)))}です。${word}につなぎ替えてください。何も書き込んでいません。`);
+    const [first, ...rest] = info.job!.flash!;
+    setJob({ ...info.job, flash: [{ ...first, id: line.id || undefined }, ...rest] });
+    let shown = -1;
+    await serialDfu(line, image, ({ phase, sent, total }) => {
+      const percent = Math.floor((sent / total) * 100);
+      if (percent === shown) return;
+      shown = percent;
+      s.progress = { step: 3, percent, title: `${word}に書き込んでいます`, detail: phase === "erase" ? "前のFWを消しています。ケーブルを抜かないでください。" : `${percent}%　ケーブルを抜かないでください。` };
+      draw();
+    });
+  } catch (e) {
+    if (e instanceof FlowError) throw e;
+    throw new FlowError(`書き込みが止まりました。${message(e)}。${word}は書き込みモードのままなので、「もう一度書き込む」でやり直せます。`);
+  } finally { await line.close().catch(() => {}); }
+  for (let i = 0; i < 30 && (await usb.list()).some((d) => d.name === device.name); i++) await sleep(500);
+  return line.id;
+}
+
+/** The old way: the bootloader's USB drive. */
+async function writeDrive(item: Flash, word: string): Promise<string> {
+  show(3, `${word}にケーブルをさしてください`, "キーボードのドライブが見つかると、自動で書き込みます。最初の1回だけ、ドライブの使用許可が出ます。");
+  const result = await call<{ ok: boolean; message: string }>("flash", { file: item.file });
+  if (!result.ok) throw new FlowError(result.message);
+  return "";
 }
 
 const resume = () => run(() => (info.job!.flash?.length ? flash() : info.job!.run ? download() : build()));
@@ -736,5 +948,6 @@ const resume = () => run(() => (info.job!.flash?.length ? flash() : info.job!.ru
   go({ at: PARENT[s.screen.at] ?? "home" } as Screen);
   return true;
 };
+if (info.job?.flash?.some((f) => typeof f === "string")) info.job.flash = (info.job.flash as unknown as string[]).map((file, i) => ({ file, central: i === 0 && file === info.target?.file }));
 try { restore(); } catch { project = null; loaded = null; }
 draw(); void entered(); void reload();

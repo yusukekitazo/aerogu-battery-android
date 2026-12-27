@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
 /** Talks to api.github.com only. Call from a worker thread. */
@@ -45,7 +46,7 @@ class Github(private val token: String) {
     }
 
     /** Unpacks the UF2 files of a workflow artifact into [folder] and names them. */
-    fun download(repo: String, artifact: Long, folder: File): List<String> {
+    fun download(repo: String, artifact: Long, digest: String?, folder: File): List<String> {
         require(Regex("[\\w.-]+/[\\w.-]+").matches(repo)) { "bad repository" }
         val redirect = open("/repos/$repo/actions/artifacts/$artifact/zip")
         redirect.instanceFollowRedirects = false
@@ -65,8 +66,16 @@ class Github(private val token: String) {
         storage.readTimeout = 60_000
         folder.deleteRecursively()
         folder.mkdirs()
+        val archive = File(folder, "firmware.zip")
         return try {
-            ZipInputStream(storage.inputStream).use { zip ->
+            storage.inputStream.use { input -> archive.outputStream().use { input.copyTo(it) } }
+            // GitHub says what the file must hash to.
+            val hash = MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            if (digest != null && digest != "sha256:$hash") {
+                throw IOException("ダウンロードしたFWが壊れています。もう一度試してください")
+            }
+            ZipInputStream(archive.inputStream()).use { zip ->
                 generateSequence { zip.nextEntry }
                     .filter { !it.isDirectory && it.name.endsWith(".uf2", ignoreCase = true) }
                     .map { entry ->
@@ -78,6 +87,7 @@ class Github(private val token: String) {
                     }.toList().sorted()
             }
         } finally {
+            archive.delete()
             storage.disconnect()
         }
     }

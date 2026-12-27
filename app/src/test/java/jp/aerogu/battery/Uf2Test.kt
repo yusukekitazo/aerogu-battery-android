@@ -28,7 +28,7 @@ class Uf2Test {
         assertNotNull(Uf2.check(ByteArray(512)))
         assertNotNull(Uf2.check(uf2().copyOf(700)))
         assertNotNull("truncated", Uf2.check(uf2(blocks = 3, total = 4)))
-        assertNotNull("bootloader area", Uf2.check(uf2(start = 0xF4000)))
+        assertNotNull("settings area", Uf2.check(uf2(start = 0xEC000)))
         assertNotNull("SoftDevice area", Uf2.check(uf2(start = 0x1000)))
         assertNotNull("other chip", Uf2.check(uf2(family = 0x1234)))
     }
