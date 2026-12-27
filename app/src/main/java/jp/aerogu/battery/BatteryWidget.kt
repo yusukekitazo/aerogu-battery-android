@@ -71,10 +71,10 @@ open class BatteryWidget : AppWidgetProvider() {
             SizeF(40f, 40f) to R.layout.widget_mini,
             SizeF(110f, 40f) to R.layout.widget_battery,
             SizeF(110f, 130f) to R.layout.widget_small,
-            SizeF(110f, 215f) to R.layout.widget_battery_tall,
+            SizeF(110f, 240f) to R.layout.widget_battery_tall,
             SizeF(250f, 50f) to R.layout.widget_row,
             SizeF(250f, 130f) to R.layout.widget_wide,
-            SizeF(250f, 235f) to R.layout.widget_large
+            SizeF(250f, 240f) to R.layout.widget_large
         )
 
         private fun ids(context: Context): IntArray {

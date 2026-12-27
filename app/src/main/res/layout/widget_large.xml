@@ -4,7 +4,8 @@
     android:id="@+id/widget_root"
     style="@style/WidgetRoot"
     android:paddingHorizontal="16dp"
-    android:paddingVertical="14dp">
+    android:paddingVertical="14dp"
+    android:orientation="vertical">
     <LinearLayout
         android:orientation="horizontal"
         android:layout_width="match_parent"
@@ -64,6 +65,7 @@
                 android:layout_weight="3"
                 android:layout_marginTop="10dp"
                 android:scaleType="fitXY"
+                android:src="@drawable/widget_graph"
                 android:contentDescription="@string/widget_graph" />
         </LinearLayout>
         <LinearLayout
@@ -100,6 +102,7 @@
                 android:layout_weight="3"
                 android:layout_marginTop="10dp"
                 android:scaleType="fitXY"
+                android:src="@drawable/widget_graph"
                 android:contentDescription="@string/widget_graph" />
         </LinearLayout>
     </LinearLayout>

@@ -4,15 +4,18 @@
     android:id="@+id/widget_root"
     style="@style/WidgetRoot"
     android:paddingHorizontal="8dp"
-    android:paddingVertical="8dp">
+    android:paddingVertical="8dp"
+    android:orientation="vertical">
     <TextView
         android:id="@+id/first"
         style="@style/WidgetValue"
         android:text="L 85%"
+        android:fontFamily="sans-serif"
         android:gravity="center" />
     <TextView
         android:id="@+id/second"
         style="@style/WidgetValue"
         android:text="R 72%"
+        android:fontFamily="sans-serif"
         android:gravity="center" />
 </LinearLayout>
