@@ -10,10 +10,11 @@ which convert || sudo apt-get install -y -q imagemagick > /dev/null
 adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main 3
 adb shell am force-stop $P
 python3 - > prefs.xml <<'P'
-import json
+import json,time,math
 from xml.sax.saxutils import escape
-A='AA:BB:CC:DD:EE:FF'; v=json.load(open('.github/seed.json'))
-print('<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="device_address">%s</string><string name="device_name">Aerogu34</string><string name="slots">%s</string>%s</map>'%(A,"L|89|1798371555000|1|1798371555000:89;R|18|1798371555000|1|1798371555000:18",''.join('<string name="%s_%s">%s</string>'%(k,A,escape(json.dumps(x))) for k,x in v.items())))
+A='AA:BB:CC:DD:EE:FF'; v=json.load(open('.github/seed.json')); N=int(time.time()*1000); H=3600000; v['versions']={'left':{'sha':'a7e3ff5','title':'x','time':'2026-12-19T03:00:00Z','checked':False},'right':{'sha':'a7e3ff5','title':'x','time':'2026-12-28T03:00:00Z','checked':True}}
+G=';'.join(l+'|'+','.join('%d:%d'%(N-h*H, p0+h*k) for h in range(167,0,-1) if not 60<h<80 and h%24<17) for l,p0,k in (('L',60,.2),('R',18,.45)))
+print('<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="device_address">%s</string><string name="device_name">Aerogu34</string><string name="slots">%s</string><string name="log_%s">%s</string>%s</map>'%(A,"L|60|%d|1|%d:60;R|18|%d|1|%d:18"%(N,N,N,N),A,G,''.join('<string name="%s_%s">%s</string>'%(k,A,escape(json.dumps(x))) for k,x in v.items())))
 P
 cat > tap.py <<'Q'
 import re,subprocess,sys
@@ -33,12 +34,13 @@ adb logcat -c
 adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main2 3
 python3 tap.py キー; shot keys 4
 adb shell cmd uimode night yes; shot dark 3; python3 tap.py ホーム; shot darkhome 2
-python3 tap.py コンボ; shot combos 2; python3 tap.py ボール; shot ball 2
-adb shell input keyevent BACK; shot back 2
-python3 tap.py 'FWに反映する'; shot review 2
-python3 tap.py ホーム; sleep 1; python3 tap.py 'GitHubとつなぐ'; shot token 2; adb shell input keyevent BACK; sleep 1
-adb shell input swipe 540 1800 540 200 300; sleep 1; python3 tap.py '手元のFWファイルを書き込む.*'; sleep 1; python3 tap.py 'ファイルを選ぶ'; shot picker 4; adb shell input keyevent BACK; shot file 2; adb shell input keyevent BACK; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; python3 tap.py 'ウィジェットを追加.*'; shot pin 5; python3 tap.py '(add|追加)( to home screen)?'; sleep 4; adb shell input keyevent HOME; shot home 4; adb shell cmd uimode night no; shot homelight 4
+adb shell cmd uimode night no; sleep 2
+adb shell input swipe 540 1800 540 200 300; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; python3 tap.py 'ウィジェットを追加.*'; shot sizes 2
+for t in 4×3 4×2 4×1 2×3 2×2 2×1 1×1; do python3 tap.py "$t.*"; sleep 4; [ $t = 4×3 ] && shot pin 1; python3 tap.py '(add|追加)( to home screen)?'; sleep 4; done
+adb shell input keyevent HOME; shot home 4; for p in 1 2 3; do adb shell input swipe 900 1200 100 1200 200; shot page$p 3; done
+adb shell cmd uimode night yes; shot night3 4; for p in 2 1 0; do adb shell input swipe 100 1200 900 1200 200; shot night$p 3; done
+python3 tap.py '反映 1'; shot openfw 5; adb shell input keyevent HOME; sleep 2
 adb shell dumpsys jobscheduler | grep -A2 "$P/.BatteryJob" | head -6
 adb shell cmd jobscheduler run -f $P 1; shot home2 6
-adb logcat -d | grep -E "AndroidRuntime|FATAL|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|AppWidgetHostView" | head -40
+adb logcat -d | grep -E "AndroidRuntime|FATAL|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|AppWidgetHostView|InflateException|RemoteViews" | head -40
 adb emu kill

@@ -16,10 +16,10 @@ import { cap, describe, groups, holdChoices, MODS, readKey, writeKey } from "./p
 interface NativeApp {
   info(): string;
   select(address: string, name: string): void;
-  save(address: string, key: "target" | "job" | "project" | "versions", json: string): void;
+  save(address: string, key: "target" | "job" | "project" | "versions" | "widget", json: string): void;
   setToken(token: string): void;
   openUrl(url: string): void;
-  addWidget(): void;
+  addWidget(size: string): void;
   keepAwake(on: boolean): void;
   askPermission(): void;
   call(id: number, kind: string, argument: string): void;
@@ -38,13 +38,15 @@ interface Version { sha: string; title: string; time: string; checked: boolean; 
 interface Build { id: number; sha: string; title: string; time: string }
 interface Saved { loaded: Loaded; edited: Files }
 interface Info {
+  /** The screen a widget's button asked for, told once. */
+  open: string | null;
   dark: boolean;
   permission: boolean; bluetooth: boolean; devices: { address: string; name: string }[]; address: string | null; name: string;
   hasToken: boolean; slots: Slot[]; target: Target | null; job: Job | null; project: Saved | null;
   versions: Partial<Record<Side, Version>> | null;
 }
 type Screen =
-  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" }
+  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" }
   | { at: "update"; build: Build; halves: Halves; clean: boolean }
   | { at: "combo"; id: string | null; positions: number[]; binding: string | null }
   | { at: "macro"; label: string | null; name: string; steps: string[]; pick: number | null }
@@ -133,6 +135,7 @@ function draw(top = false) {
   app.querySelector("main")!.scrollTop = scroll;
   if (lastAt === at) app.querySelectorAll(".seg").forEach((c, i) => { c.scrollLeft = chips[i] ?? 0; });
   lastAt = at;
+  try { saveWidgetState(); } catch { /* the keymap cannot be read: the screen says so */ }
 }
 
 // --- shared pieces ------------------------------------------------------------
@@ -454,7 +457,7 @@ const views: Record<Screen["at"], () => Child[]> = {
         row("手元のFWファイルを書き込む", ".uf2", () => go({ at: "file" })),
         info.target && row("GitHubから読み込み直す", info.target.repo.split("/")[1], () => void reload()),
         info.hasToken && row("アクセスキー", "登録済み", () => go({ at: "token" })),
-        row("ウィジェットを追加", "", () => AeroguApp.addWidget()))),
+        row("ウィジェットを追加", "", () => go({ at: "widget" })))),
     ];
   },
   devices: () => [
@@ -645,6 +648,11 @@ const views: Record<Screen["at"], () => Child[]> = {
       btn("更新する", () => { setJob({ commit: u.build.sha, run: u.build.id, title: u.build.title, time: u.build.time, halves: isSplit() ? u.halves : "central", clean: u.clean && u.halves !== "other" }); firstStep = 1; void run(download); }, "wide primary"),
     ];
   },
+  widget: () => [
+    back({ at: "home" }, "ウィジェットを追加"),
+    p("大きいほど、できることが増えます。置いたあとに大きさを変えると、中身も切り替わります。どの大きさも、残量を押すと更新します。", "note"),
+    div("card", label("SIZES"), div("list", WIDGETS.map(([size, text]) => btn([el("strong", { className: "size" }, size.replace("x", "×")), el("span", { className: "names" }, text)], () => AeroguApp.addWidget(size), "row")))),
+  ],
   file() {
     const f = s.file, c = centralSide();
     return [
@@ -659,6 +667,35 @@ const views: Record<Screen["at"], () => Child[]> = {
     ];
   },
 };
+
+/** The sizes of BatteryWidget.kt. */
+const WIDGETS = [
+  ["1x1", "左右の残量"],
+  ["2x1", "残量、更新時刻"],
+  ["2x2", "残量、更新時刻、更新・キー編集のボタン"],
+  ["2x3", "残量、FWの版、キー編集・FWのボタン"],
+  ["4x1", "残量、キー編集・FWのボタン"],
+  ["4x2", "残量、FWの版、キー・コンボ・ボール・FWのボタン"],
+  ["4x3", "4×2の内容と、7日間の残量グラフ"],
+];
+
+/** What the widgets show besides the batteries. Saved when it changes. */
+let widgetState = "";
+function saveWidgetState() {
+  if (!project || !info.address) return;
+  const date = (v?: Version) => { const d = new Date(v?.time ?? ""); return Number.isNaN(d.getTime()) ? "" : `${d.getMonth() + 1}/${d.getDate()}`; };
+  const old = (x: Side) => { const v = info.versions?.[x]; return !!latest() && !!v?.sha && !isLatest(x); };
+  const next = JSON.stringify({ changes: changes().length, update: old("left") || old("right"), ball: hasBall(), left: date(info.versions?.left), right: date(info.versions?.right) });
+  if (widgetState === info.address + next) return;
+  widgetState = info.address + next;
+  AeroguApp.save(info.address, "widget", next);
+}
+
+function openFromWidget(screen: string | null) {
+  if (!screen || s.progress || !(["home", "keys", "combos", "ball", "review"] as string[]).includes(screen)) return false;
+  go({ at: screen } as Screen);
+  return true;
+}
 
 function updateView(): Child[] {
   const l = latest(), sides: Side[] = isSplit() ? ["left", "right"] : [centralSide()];
@@ -937,6 +974,7 @@ const resume = () => run(() => (info.job!.flash?.length ? flash() : info.job!.ru
 (window as any).__aeroguResume = () => {
   const now = JSON.parse(AeroguApp.info()) as Info;
   Object.assign(info, { permission: now.permission, bluetooth: now.bluetooth, devices: now.devices, slots: now.slots });
+  if (openFromWidget(now.open)) return;
   if (s.progress) return;
   draw(); void entered();
 };
@@ -950,4 +988,5 @@ const resume = () => run(() => (info.job!.flash?.length ? flash() : info.job!.ru
 };
 if (info.job?.flash?.some((f) => typeof f === "string")) info.job.flash = (info.job.flash as unknown as string[]).map((file, i) => ({ file, central: i === 0 && file === info.target?.file }));
 try { restore(); } catch { project = null; loaded = null; }
-draw(); void entered(); void reload();
+if (!openFromWidget(info.open)) { draw(); void entered(); }
+void reload();

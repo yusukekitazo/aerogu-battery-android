@@ -96,6 +96,7 @@ main > * { flex: none; }
 .row { width: 100%; min-height: 52px; padding: 8px 0; display: flex; align-items: center; justify-content: space-between; gap: 14px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; text-align: left; }
 .row:first-child { border-top: 0; }
 .row > :last-child { color: var(--muted); text-align: right; } .row .names { flex: 1; min-width: 0; overflow-wrap: anywhere; } button.names { border: 0; background: none; padding: 0; text-align: left; }
+.row .size { flex: none; width: 44px; font: 500 16px/1.4 var(--mono); } .row .size + .names { text-align: left; }
 .caps { display: flex; flex-wrap: wrap; gap: 5px; } .caps span { min-width: 32px; min-height: 32px; padding: 0 7px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 4px; background: var(--ground); font-size: 13px; font-weight: 500; }
 .slide { display: block; } .slide span { display: flex; justify-content: space-between; align-items: baseline; } .slide b { font: 500 18px/1.4 var(--mono); } input[type=range] { width: 100%; height: 40px; margin: 0; accent-color: var(--text); }
 .switch { flex: none; width: 46px; height: 26px; padding: 3px; border: 1px solid var(--line); border-radius: 13px; background: var(--ground); display: flex; } .switch::after { content: ""; width: 18px; height: 18px; border-radius: 9px; background: var(--muted); }

@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var link: StudioLink
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    @Volatile private var opening: String? = null
     private val picked = LinkedBlockingQueue<Uri>()
     private val usb by lazy { UsbLink(applicationContext) }
     private val firmware by lazy { File(filesDir, "firmware") }
@@ -50,6 +51,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = BatteryStore(this)
+        if (savedInstanceState == null) opening = screenOf(intent)
         web = BundledWeb(this, "ui").create()
         link = StudioLink(this, web)
         web.addJavascriptInterface(link, "AeroguBle")
@@ -63,6 +65,15 @@ class MainActivity : Activity() {
         BatteryJob.schedule(this)
         if (!BatteryReader.hasPermission(this)) askPermission()
     }
+
+    /** A widget's button was pressed: the page asks for it through info(). */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        opening = screenOf(intent)
+    }
+
+    private fun screenOf(intent: Intent?): String? =
+        intent?.action?.takeIf { it.startsWith(OPEN) }?.removePrefix(OPEN)
 
     override fun onResume() {
         super.onResume()
@@ -212,8 +223,17 @@ class MainActivity : Activity() {
             val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { if (it.moveToFirst()) it.getString(0) else null }
                 ?.replace(Regex("[/\\\\]"), "_") ?: "firmware.uf2"
-            val data = contentResolver.openInputStream(uri)!!.use { it.readNBytes(MAX_FILE + 1) }
-            if (data.size > MAX_FILE) throw java.io.IOException("ファイルが大きすぎます")
+            val out = java.io.ByteArrayOutputStream()
+            contentResolver.openInputStream(uri)!!.use { input ->
+                val part = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(part)
+                    if (n < 0) break
+                    out.write(part, 0, n)
+                    if (out.size() > MAX_FILE) throw java.io.IOException("ファイルが大きすぎます")
+                }
+            }
+            val data = out.toByteArray()
             Uf2.check(data)?.let { throw java.io.IOException(it) }
             firmware.deleteRecursively()
             firmware.mkdirs()
@@ -236,6 +256,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun info(): String = JSONObject()
             .put("dark", BundledWeb.isDark(this@MainActivity))
+            .put("open", opening ?: JSONObject.NULL).also { opening = null }
             .put("permission", BatteryReader.hasPermission(this@MainActivity))
             .put("bluetooth", bluetoothOn())
             .put("devices", devices())
@@ -258,9 +279,10 @@ class MainActivity : Activity() {
         /** Work is kept per keyboard; "null" clears it. */
         @JavascriptInterface
         fun save(address: String, key: String, json: String) {
-            val name = mapOf("target" to "target", "job" to "work", "project" to "project", "versions" to "versions")[key]
+            val name = mapOf("target" to "target", "job" to "work", "project" to "project", "versions" to "versions", "widget" to "widget")[key]
                 ?: return
             store.save(address, name, json.takeIf { it != "null" })
+            if (key == "widget") main.post { BatteryWidget.render(this@MainActivity) }
         }
 
         @JavascriptInterface
@@ -273,10 +295,10 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun addWidget() {
+        fun addWidget(size: String) {
             main.post {
                 val manager = AppWidgetManager.getInstance(this@MainActivity)
-                val widget = ComponentName(this@MainActivity, BatteryWidget::class.java)
+                val widget = ComponentName(this@MainActivity, BatteryWidget.SIZES[size] ?: return@post)
                 if (!manager.isRequestPinAppWidgetSupported ||
                     !manager.requestPinAppWidget(widget, null, null)
                 ) toast("ホーム画面の長押し→ウィジェットから追加してください。")
@@ -316,10 +338,12 @@ class MainActivity : Activity() {
         }
     }
 
-    private companion object {
-        const val REQUEST_DRIVE = 1
-        const val REQUEST_BLUETOOTH = 2
-        const val REQUEST_FILE = 3
-        const val MAX_FILE = 4 * 1024 * 1024
+    companion object {
+        /** Followed by the name of a screen in studio/src/app.ts. */
+        const val OPEN = "jp.aerogu.battery.OPEN_"
+        private const val REQUEST_DRIVE = 1
+        private const val REQUEST_BLUETOOTH = 2
+        private const val REQUEST_FILE = 3
+        private const val MAX_FILE = 4 * 1024 * 1024
     }
 }
