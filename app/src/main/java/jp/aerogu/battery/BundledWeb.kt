@@ -2,7 +2,6 @@ package jp.aerogu.battery
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.res.Configuration
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -40,13 +39,11 @@ class BundledWeb(private val activity: Activity, private val folder: String) : W
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 WindowInsets.CONSUMED
             }
-            val night = activity.resources.configuration.uiMode and
-                Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+            // The pages are always dark.
             val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             activity.window.decorView.post {
-                activity.window.insetsController
-                    ?.setSystemBarsAppearance(if (night) 0 else light, light)
+                activity.window.insetsController?.setSystemBarsAppearance(0, light)
             }
         }
     }
@@ -54,6 +51,7 @@ class BundledWeb(private val activity: Activity, private val folder: String) : W
     @SuppressLint("SetJavaScriptEnabled")
     fun create(): WebView {
         val web = WebView(activity)
+        web.setBackgroundColor(activity.getColor(R.color.app_background))
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.allowFileAccess = false
@@ -80,10 +78,7 @@ class BundledWeb(private val activity: Activity, private val folder: String) : W
         if (url.scheme != "https" || url.host != "aerogu.invalid") return empty(403, "Blocked")
         val path = url.path.orEmpty().trimStart('/')
         if (path.contains("..")) return empty(403, "Blocked")
-        open(path)?.let { return it }
-        // Client-side routes such as /keymap are answered by the app shell.
-        return if (path.substringAfterLast('/').contains('.')) empty(404, "Not Found")
-        else open("index.html") ?: empty(404, "Not Found")
+        return open(path) ?: empty(404, "Not Found")
     }
 
     private fun open(path: String): WebResourceResponse? {

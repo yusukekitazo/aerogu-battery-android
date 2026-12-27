@@ -4,11 +4,12 @@
   "type": "module",
   "license": "AGPL-3.0-only",
   "scripts": {
-    "build": "esbuild src/apply.ts --bundle --minify --target=chrome110 --outfile=../app/src/main/assets/apply/apply.js",
+    "build": "esbuild src/app.ts src/app.css --bundle --minify --target=chrome110 --loader:.woff2=file --loader:.woff=empty --asset-names=fonts/[name] --outdir=../app/src/main/assets/ui && cp src/index.html ../app/src/main/assets/ui/",
     "test": "esbuild test/*.test.ts --bundle --platform=node --format=esm --outdir=.test && node --test .test/*.js",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@fontsource/zen-kaku-gothic-new": "^6.0.0",
     "@types/node": "^22.10.0",
     "esbuild": "^0.25.0",
     "typescript": "^5.7.0"

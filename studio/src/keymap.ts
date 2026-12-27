@@ -1,6 +1,7 @@
 // Reads and edits the `bindings = <...>` of a ZMK .keymap file in place.
 // Everything outside the edited bindings stays byte-for-byte identical.
 import constants from "./constants.json";
+import { blank } from "./dts";
 
 /** A binding as Studio reports it: device-local behavior id and two cells. */
 export interface DeviceBinding { b: number; p1: number; p2: number }
@@ -16,16 +17,16 @@ export interface DeviceKeymap { device: string; address?: string; layers: Device
 export interface SourceBinding { start: number; end: number; text: string; label: string; params: string[] }
 export interface SourceLayer { name: string; bindings: SourceBinding[] }
 
-const CONSTANTS = constants as Record<string, number>;
+export const CONSTANTS = constants as Record<string, number>;
 const MODS: Record<string, number> = { LC: 0x01, LS: 0x02, LA: 0x04, LG: 0x08, RC: 0x10, RS: 0x20, RA: 0x40, RG: 0x80 };
 /** Macros that expand to two cells. */
-const PAIRS = new Set([
+export const PAIRS = new Set([
   "BT_CLR", "BT_NXT", "BT_PRV", "BT_CLR_ALL", "RGB_TOG", "RGB_ON", "RGB_OFF", "RGB_HUI", "RGB_HUD", "RGB_SAI",
   "RGB_SAD", "RGB_BRI", "RGB_BRD", "RGB_SPI", "RGB_SPD", "RGB_EFF", "RGB_EFR", "BL_ON", "BL_OFF", "BL_TOG",
   "BL_INC", "BL_DEC", "BL_CYCLE",
 ]);
 /** Labels of ZMK's own behaviors by Studio display name, with cell count. */
-const STANDARD: Record<string, [string, number]> = {
+export const STANDARD: Record<string, [string, number]> = {
   "Key Press": ["kp", 1], "Momentary Layer": ["mo", 1], "Transparent": ["trans", 0], "None": ["none", 0],
   "Mod-Tap": ["mt", 2], "Layer-Tap": ["lt", 2], "Toggle Layer": ["tog", 1], "To Layer": ["to", 1],
   "Sticky Key": ["sk", 1], "Sticky Layer": ["sl", 1], "Key Toggle": ["kt", 1], "Bluetooth": ["bt", 2],
@@ -34,14 +35,6 @@ const STANDARD: Record<string, [string, number]> = {
   "Backlight": ["bl", 2], "Studio Unlock": ["studio_unlock", 0], "Reset": ["sys_reset", 0],
   "Bootloader": ["bootloader", 0], "Mouse Key Press": ["mkp", 1],
 };
-
-/** Same length as the input, comments and preprocessor lines blanked. */
-function blank(text: string): string {
-  const spaces = (s: string) => s.replace(/[^\n]/g, " ");
-  return text
-    .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\])*"/g, (m) => (m[0] === '"' ? m : spaces(m)))
-    .replace(/^[ \t]*#(?:[^\n]*\\\r?\n)*[^\n]*$/gm, (m) => (/^[ \t]*#[\w-]+-cells/.test(m) ? m : spaces(m)));
-}
 
 function matching(text: string, open: number): number {
   let depth = 0;
@@ -53,7 +46,7 @@ function matching(text: string, open: number): number {
   throw new Error("かっこの対応が取れません");
 }
 
-function parseBindings(text: string, from: number, to: number): SourceBinding[] {
+export function parseBindings(text: string, from: number, to: number): SourceBinding[] {
   const tokens: { start: number; end: number }[] = [];
   let i = from;
   while (i < to) {
@@ -105,14 +98,14 @@ export function parseKeymap(source: string): SourceLayer[] {
   return layers;
 }
 
-function sourceDefines(source: string): Record<string, string> {
+export function sourceDefines(source: string): Record<string, string> {
   const result: Record<string, string> = {};
   for (const m of source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ").matchAll(/^[ \t]*#define[ \t]+(\w+)[ \t]+([^\n]+?)[ \t]*$/gm)) result[m[1]] = m[2];
   return result;
 }
 
 /** Value of one cell, or null when it uses something unknown. */
-function evaluate(text: string, defines: Record<string, string>, depth = 0): number | null {
+export function evaluate(text: string, defines: Record<string, string>, depth = 0): number | null {
   const t = text.trim();
   if (depth > 20 || !t) return null;
   if (/^(0x[\da-f]+|\d+)$/i.test(t)) return Number(t) >>> 0;
@@ -127,7 +120,7 @@ function evaluate(text: string, defines: Record<string, string>, depth = 0): num
   return paren ? evaluate(paren[1], defines, depth + 1) : null;
 }
 
-function cells(binding: SourceBinding, defines: Record<string, string>): (number | null)[] {
+export function cells(binding: SourceBinding, defines: Record<string, string>): (number | null)[] {
   return binding.params.flatMap((p) => {
     if (!PAIRS.has(p)) return [evaluate(p, defines)];
     const command = CONSTANTS[`${p}_CMD`];
@@ -161,6 +154,8 @@ export interface Plan {
   /** Changes that cannot be written; nothing may be committed while any exist. */
   problems: string[];
   text: string;
+  /** Behavior label to device id, as far as it could be worked out. */
+  labels?: Map<string, number>;
 }
 
 const same = (a: DeviceBinding, b: DeviceBinding) => a.b === b.b && a.p1 === b.p1 && a.p2 === b.p2;
@@ -256,10 +251,10 @@ export function planEdits(source: string, device: DeviceKeymap): Plan {
       edits.push({ src, after });
     });
   }
-  return { changes, mismatches, problems, text: problems.length ? source : applyEdits(source, edits) };
+  return { changes, mismatches, problems, labels: new Map([...labels].map(([id, label]) => [label, id])), text: problems.length ? source : applyEdits(source, edits) };
 }
 
-function applyEdits(source: string, edits: { src: SourceBinding; after: string }[]): string {
+export function applyEdits(source: string, edits: { src: SourceBinding; after: string }[]): string {
   let text = source;
   for (const { src, after } of [...edits].sort((a, b) => b.src.start - a.src.start)) {
     // Keep the columns of a hand-aligned keymap aligned where there is room.

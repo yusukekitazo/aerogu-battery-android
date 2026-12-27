@@ -15,15 +15,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-      - name: Allow the npm packages that live on GitHub
-        run: |
-          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
-          git config --global --add url."https://github.com/".insteadOf "git@github.com:"
-      - name: Tests and keymap screen
+      - name: Tests and screens
         working-directory: studio
         run: npm ci --no-audit --no-fund && npm run typecheck && npm test && npm run build
-      - name: DYA Studio
-        run: studio/dya/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: pages

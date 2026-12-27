@@ -2,17 +2,22 @@
 
 ZMK分割キーボード（aerogu34など）用のAndroidアプリ。PCなしで次のことができる。
 
-- 左右の電池残量をホーム画面のウィジェットに出す（15分ごと、接続時、タップで更新。20%以下は赤）
-- DYA Studioの画面で、ペアリングしたままキーの割り当てを試す
-- 試した割り当てをGitHubのキーマップに書き、FWをビルドし、USBで書き込む
+- 左右の電池残量を、アプリとホーム画面のウィジェットに出す（15分ごと、接続時、タップで更新。20%以下は赤）
+- キー、コンボ、マクロ、ジェスチャー、トラックボール、スリープの設定を変える
+- 変更をGitHubのソースに書き、FWをビルドし、USBで書き込む
 
 ## 決まり
 
-- キーマップの正本はGitHub。キーボード本体のフラッシュには保存しない（`studio/src/guard.ts` が、許可した命令以外を止める）
-- 反映できるのはキーの割り当てだけ。マクロ、コンボ、トラックボール、レイヤーの増減は表示のみ
-- ビルドに失敗したら、GitHubのキーマップを自動で元に戻す
+- 正本はGitHub。変更は、一覧を見て「反映する」を押したときだけ、1つのコミットで書く
+- キーは反映前に試し打ちできる。本体のメモリに置くだけで、フラッシュには保存しない（`studio/src/guard.ts` が、許可した命令以外を止める）
+- 書き換えるのは該当する値だけ。コメントや並びは残す（`studio/src/dts.ts`、`model.ts`）
+- ビルドに失敗したら、GitHubを自動で元に戻す。ほかで変わっていたら書かない
 - `settings_reset` は選択肢に出さない。FWはUF2の中身（nRF52840用、書き込み先、欠け）を調べてから書き込む
-- ペアリングの解除や設定リセットはしない
+- ペアリングの解除はしない。本体に保存された割り当ては、確認画面で押したときだけ消す
+
+## 変えられないもの
+
+層の追加と削除、タップダンスの中身。GitHubで変える。
 
 ## 電池
 
@@ -28,18 +33,17 @@ ZMK分割キーボード（aerogu34など）用のAndroidアプリ。PCなしで
 ## 必要なFW
 
 - 電池: `CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_PROXY=y` と `..._FETCHING=y`
-- キーマップ編集: `CONFIG_ZMK_STUDIO=y`。元のキーマップとの照合には zmk-feature-fast-keymap があるとよい
+- 試し打ち: `CONFIG_ZMK_STUDIO=y`。なくても編集と反映はできる
 - 書き込みモードへの自動切り替え: zmk-module-devtool。ないときは手動の案内を出す
 
 ## 構成とビルド
 
 - `app/`: Android（Kotlin、外部ライブラリなし）
-- `studio/src/`: キーマップの書き換え、保存命令の遮断、GitHubからの反映（TypeScript、`npm test`）
-- `studio/dya/`: [cormoran/dya-studio](https://github.com/cormoran/dya-studio) を固定した版で取得し、`android.patch` を当ててビルドする
+- `studio/`: 画面、ソースの書き換え、試し打ち、GitHubからの反映（TypeScript、`npm test`、`npm run build` で `app/src/main/assets/ui` に出る）
 - GitHub Actionsが全ブランチでテストし、mainでは署名済みAPKをReleasesに置く。署名鍵はSecretの `ANDROID_SIGNING` だけに置く
 
 ## ライセンス
 
 AGPL-3.0（[LICENSE](LICENSE)）
 
-DYA Studio: Copyright (c) cormoran、AGPL-3.0。このアプリでの変更は `studio/dya/` にある。
+書体: Zen Kaku Gothic New（SIL Open Font License 1.1）
