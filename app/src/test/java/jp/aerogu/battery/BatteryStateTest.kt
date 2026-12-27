@@ -1,0 +1,68 @@
+package jp.aerogu.battery
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BatteryStateTest {
+    private val minute = 60_000L
+
+    private fun run(vararg reads: Triple<Long, Int?, Int?>): List<Slot> {
+        var slots = emptyList<Slot>()
+        for ((time, left, right) in reads) {
+            slots = BatteryState.merge(slots, listOf("R" to right, "L" to left), time)
+        }
+        return slots
+    }
+
+    @Test
+    fun leftComesFirst() {
+        assertEquals(listOf("L 85%", "R 72%"), run(Triple(0L, 85, 72)).map { it.text })
+    }
+
+    @Test
+    fun realReadingsOf20261227AreUnstableOnTheRightOnly() {
+        val slots = run(
+            Triple(0L, 89, 0), Triple(13 * minute, 89, 44),
+            Triple(13 * minute + 23_000, 89, 41), Triple(13 * minute + 35_000, 90, 84)
+        )
+        assertEquals(listOf("L 90%", "R 測定不安定"), slots.map { it.text })
+    }
+
+    @Test
+    fun oldSamplesLeaveTheWindow() {
+        val slots = run(Triple(0L, 89, 40), Triple(31 * minute, 88, 84))
+        assertEquals("R 84%", slots[1].text)
+    }
+
+    @Test
+    fun leftZeroMeansDisconnectedAndIsNotInstability() {
+        val slots = run(Triple(0L, 89, 72), Triple(minute, 0, 72), Triple(2 * minute, 89, 72))
+        assertFalse(slots[0].unstable)
+        assertEquals("L --", run(Triple(0L, 89, 72), Triple(minute, 0, 72))[0].text)
+    }
+
+    @Test
+    fun failureKeepsOldValuesButMarksThem() {
+        val before = run(Triple(0L, 89, 72))
+        val after = BatteryState.merge(before, emptyList(), minute)
+        assertEquals(before.map { it.text }, after.map { it.text })
+        assertTrue(after.none { it.fresh })
+        assertEquals(0L, after[0].timeMs)
+        val half = run(Triple(0L, 89, 72), Triple(minute, 88, null))
+        assertEquals("R 72%", half[1].text)
+        assertTrue(half[0].fresh)
+        assertFalse(half[1].fresh)
+    }
+
+    @Test
+    fun encodingRoundTrips() {
+        val slots = run(Triple(0L, 89, 0), Triple(minute, 0, 44))
+        assertEquals(slots, BatteryState.decode(BatteryState.encode(slots)))
+        val empty = run(Triple(0L, 0, null))
+        assertEquals(empty, BatteryState.decode(BatteryState.encode(empty)))
+        assertEquals(emptyList<Slot>(), BatteryState.decode(null))
+        assertEquals(emptyList<Slot>(), BatteryState.decode("broken"))
+    }
+}

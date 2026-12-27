@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">aerogu Battery</string>
+    <string name="widget_description">左右の電池残量。タップで更新します。</string>
+</resources>

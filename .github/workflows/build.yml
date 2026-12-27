@@ -1,0 +1,74 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+      - name: Tests, lint, compile
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+
+  # main only. The signing key must never change, otherwise Android refuses to
+  # update the installed app. It lives only in the repository secret
+  # ANDROID_SIGNING: base64 of {"keystore": <base64 PKCS12>, "password": ..., "alias": ...}
+  release:
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+      - name: Build signed APK
+        env:
+          ANDROID_SIGNING: ${{ secrets.ANDROID_SIGNING }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_SIGNING" ]; then
+            echo "::error::Secret ANDROID_SIGNING is not set; no APK is published."
+            exit 1
+          fi
+          json="$(printf '%s' "$ANDROID_SIGNING" | tr -d '[:space:]' | base64 -d)"
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.p12"
+          jq -r .keystore <<< "$json" | base64 -d > "$ANDROID_KEYSTORE_PATH"
+          export ANDROID_KEYSTORE_PASSWORD="$(jq -r .password <<< "$json")"
+          echo "::add-mask::$ANDROID_KEYSTORE_PASSWORD"
+          export ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+          export ANDROID_KEY_ALIAS="$(jq -r .alias <<< "$json")"
+          ./gradlew --no-daemon assembleRelease
+          rm -f "$ANDROID_KEYSTORE_PATH"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
+          version="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)"
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version is already published; raise versionName and versionCode to publish again."
+            exit 0
+          fi
+          cp "$apk" "aerogu-battery-$version.apk"
+          sha256sum "aerogu-battery-$version.apk" | tee SHA256.txt
+          gh release create "v$version" "aerogu-battery-$version.apk" SHA256.txt \
+            --target "$GITHUB_SHA" --title "v$version" --notes "$(cat SHA256.txt)"

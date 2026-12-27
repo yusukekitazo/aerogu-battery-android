@@ -1,0 +1,96 @@
+package jp.aerogu.battery
+
+/** One accepted measurement. */
+data class Sample(val timeMs: Long, val percent: Int)
+
+/**
+ * What is known about one half.
+ *
+ * @param percent last known value, null when there is none (shown as "--")
+ * @param timeMs when that value was read
+ * @param fresh false when the latest attempt did not deliver this half
+ * @param history recent samples, used only to detect an unstable measurement
+ */
+data class Slot(
+    val label: String,
+    val percent: Int?,
+    val timeMs: Long,
+    val fresh: Boolean,
+    val history: List<Sample> = emptyList()
+) {
+    val unstable: Boolean get() = BatteryState.isUnstable(history)
+
+    val text: String
+        get() = when {
+            unstable -> "$label 測定不安定"
+            percent == null -> "$label --"
+            else -> "$label $percent%"
+        }
+}
+
+/** Pure state logic, kept free of Android classes so it can be unit tested. */
+object BatteryState {
+    const val WINDOW_MS = 30 * 60 * 1000L
+
+    /** A battery does not move this much within the window in normal use. */
+    const val UNSTABLE_RANGE = 20
+
+    private const val MAX_SAMPLES = 20
+
+    fun isUnstable(history: List<Sample>): Boolean {
+        if (history.size < 2) return false
+        return history.maxOf { it.percent } - history.minOf { it.percent } >= UNSTABLE_RANGE
+    }
+
+    /** The latest attempt failed as a whole: keep the values, mark them old. */
+    fun failed(previous: List<Slot>): List<Slot> = previous.map { it.copy(fresh = false) }
+
+    /** @param values label to percent (null = that half could not be read) */
+    fun merge(previous: List<Slot>, values: List<Pair<String, Int?>>, nowMs: Long): List<Slot> {
+        if (values.isEmpty()) return failed(previous)
+        return values.map { (label, percent) ->
+            val old = previous.firstOrNull { it.label == label }
+            val recent = old?.history.orEmpty()
+                .filter { nowMs - it.timeMs in 0..WINDOW_MS }
+            when {
+                percent == null ->
+                    old?.copy(fresh = false, history = recent)
+                        ?: Slot(label, null, nowMs, fresh = false)
+                // ZMK reports 0 for a disconnected peripheral: not a measurement.
+                label == BatteryLabel.LEFT && percent == 0 ->
+                    Slot(label, null, nowMs, fresh = true, history = recent)
+                else ->
+                    Slot(
+                        label, percent, nowMs, fresh = true,
+                        history = (recent + Sample(nowMs, percent)).takeLast(MAX_SAMPLES)
+                    )
+            }
+        }.sortedBy { it.label }
+    }
+
+    fun encode(slots: List<Slot>): String = slots.joinToString(";") { s ->
+        listOf(
+            s.label,
+            s.percent?.toString() ?: "-",
+            s.timeMs.toString(),
+            if (s.fresh) "1" else "0",
+            s.history.joinToString(",") { "${it.timeMs}:${it.percent}" }
+        ).joinToString("|")
+    }
+
+    fun decode(text: String?): List<Slot> {
+        if (text.isNullOrEmpty()) return emptyList()
+        return text.split(";").mapNotNull { part ->
+            val f = part.split("|")
+            if (f.size != 5) return@mapNotNull null
+            val time = f[2].toLongOrNull() ?: return@mapNotNull null
+            val history = f[4].split(",").mapNotNull { s ->
+                val p = s.split(":")
+                val t = p.getOrNull(0)?.toLongOrNull()
+                val v = p.getOrNull(1)?.toIntOrNull()
+                if (t != null && v != null) Sample(t, v) else null
+            }
+            Slot(f[0], f[1].toIntOrNull(), time, f[3] == "1", history)
+        }
+    }
+}
