@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@fontsource/roboto": "^6.0.1",
+    "@fontsource/roboto-mono": "^6.0.1",
     "@fontsource/zen-kaku-gothic-new": "^6.0.0",
     "@types/node": "^22.10.0",
     "esbuild": "^0.25.0",

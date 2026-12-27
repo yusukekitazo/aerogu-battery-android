@@ -120,7 +120,7 @@ class BatteryWidget : AppWidgetProvider() {
             views.setTextViewText(value, if (tall) shown.value else shown.text)
             views.setColor(value, "setTextColor", color)
             if (!tall) return
-            views.setTextViewText(name, when (shown.label) { "L" -> "左"; "R" -> "右"; else -> shown.label })
+            views.setTextViewText(name, when (shown.label) { "L" -> "LEFT"; "R" -> "RIGHT"; else -> shown.label })
             views.setProgressBar(bar, 100, if (shown.unstable) 0 else shown.percent ?: 0, false)
             views.setColorStateList(
                 bar, "setProgressTintList",

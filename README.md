@@ -46,4 +46,6 @@ ZMK分割キーボード（aerogu34など）用のAndroidアプリ。PCなしで
 
 AGPL-3.0（[LICENSE](LICENSE)）
 
-書体: Zen Kaku Gothic New（SIL Open Font License 1.1）
+画面の見た目は [4mplelab/zmk-feature-web-firmware-updater](https://github.com/4mplelab/zmk-feature-web-firmware-updater) に合わせた（MIT License、Copyright (c) 2024 The ZMK Contributors、2026 4mple Lab、2026 cormoran）。
+
+書体: Zen Kaku Gothic New、Roboto、Roboto Mono（SIL Open Font License 1.1）

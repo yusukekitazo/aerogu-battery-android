@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -72,6 +73,16 @@ class MainActivity : Activity() {
         worker.shutdownNow()
         web.destroy()
         super.onDestroy()
+    }
+
+    /** Declared in the manifest: the page keeps running and only changes its colors. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val ground = getColor(R.color.app_background)
+        web.setBackgroundColor(ground)
+        window.decorView.setBackgroundColor(ground)
+        BundledWeb.fitTheme(this)
+        script("window.__aeroguTheme&&window.__aeroguTheme(${BundledWeb.isDark(this)})")
     }
 
     @Deprecated("Only called below Android 13")
@@ -169,6 +180,7 @@ class MainActivity : Activity() {
     inner class Bridge {
         @JavascriptInterface
         fun info(): String = JSONObject()
+            .put("dark", BundledWeb.isDark(this@MainActivity))
             .put("permission", BatteryReader.hasPermission(this@MainActivity))
             .put("bluetooth", bluetoothOn())
             .put("devices", devices())
