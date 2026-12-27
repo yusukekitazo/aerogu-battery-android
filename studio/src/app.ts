@@ -434,7 +434,7 @@ const views: Record<Screen["at"], () => Child[]> = {
       div("case keys", board(compact(allKeys()), "", (i) => capView(now[i], `${now[i] !== was[i] ? "edited" : ""} ${i === s.key ? "on" : ""}`, i, () => { s.key = i; draw(); }), 3)),
       s.live === "failed"
         ? div("card-head", p(state, "notice"), btn("つなぎ直す", () => { s.live = "off"; void startLive(); }, "ghost"))
-        : p(s.liveNote || state, s.liveNote ? "warn" : "note"),
+        : p(s.liveNote || state, s.liveNote ? "notice" : "note"),
       div("card",
         div("card-head", el("h2", null, say(binding), chip(place(s.key))), binding !== was[s.key] && btn("元に戻す", () => { if (edit(() => project!.setKey(s.layer, s.key, was[s.key]))) void tryKey(s.layer, s.key); }, "ghost")),
         s.error && p(s.error, "notice bad"),
