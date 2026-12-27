@@ -212,8 +212,17 @@ class MainActivity : Activity() {
             val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { if (it.moveToFirst()) it.getString(0) else null }
                 ?.replace(Regex("[/\\\\]"), "_") ?: "firmware.uf2"
-            val data = contentResolver.openInputStream(uri)!!.use { it.readNBytes(MAX_FILE + 1) }
-            if (data.size > MAX_FILE) throw java.io.IOException("ファイルが大きすぎます")
+            val out = java.io.ByteArrayOutputStream()
+            contentResolver.openInputStream(uri)!!.use { input ->
+                val part = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(part)
+                    if (n < 0) break
+                    out.write(part, 0, n)
+                    if (out.size() > MAX_FILE) throw java.io.IOException("ファイルが大きすぎます")
+                }
+            }
+            val data = out.toByteArray()
             Uf2.check(data)?.let { throw java.io.IOException(it) }
             firmware.deleteRecursively()
             firmware.mkdirs()
