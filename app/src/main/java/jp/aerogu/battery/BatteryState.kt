@@ -75,6 +75,35 @@ object BatteryState {
         }.sortedBy { it.label }
     }
 
+    /** The graph's memory: a value per half every 30 minutes, for 7 days. */
+    const val LOG_MS = 7 * 24 * 60 * 60 * 1000L
+    private const val LOG_STEP_MS = 30 * 60 * 1000L
+
+    fun log(previous: Map<String, List<Sample>>, slots: List<Slot>, nowMs: Long): Map<String, List<Sample>> =
+        slots.associate { s ->
+            val old = previous[s.label].orEmpty().filter { nowMs - it.timeMs in 0..LOG_MS }
+            val due = old.isEmpty() || nowMs - old.last().timeMs >= LOG_STEP_MS
+            s.label to if (s.fresh && s.percent != null && !s.unstable && due) {
+                old + Sample(nowMs, s.percent)
+            } else old
+        }
+
+    fun encodeLog(log: Map<String, List<Sample>>): String = log.entries.joinToString(";") { (label, samples) ->
+        "$label|" + samples.joinToString(",") { "${it.timeMs}:${it.percent}" }
+    }
+
+    fun decodeLog(text: String?): Map<String, List<Sample>> = text.orEmpty().split(";").mapNotNull { part ->
+        val f = part.split("|")
+        if (f.size == 2) f[0] to samples(f[1]) else null
+    }.toMap()
+
+    private fun samples(text: String): List<Sample> = text.split(",").mapNotNull { s ->
+        val p = s.split(":")
+        val t = p.getOrNull(0)?.toLongOrNull()
+        val v = p.getOrNull(1)?.toIntOrNull()
+        if (t != null && v != null) Sample(t, v) else null
+    }
+
     fun encode(slots: List<Slot>): String = slots.joinToString(";") { s ->
         listOf(
             s.label,
@@ -91,13 +120,7 @@ object BatteryState {
             val f = part.split("|")
             if (f.size != 5) return@mapNotNull null
             val time = f[2].toLongOrNull() ?: return@mapNotNull null
-            val history = f[4].split(",").mapNotNull { s ->
-                val p = s.split(":")
-                val t = p.getOrNull(0)?.toLongOrNull()
-                val v = p.getOrNull(1)?.toIntOrNull()
-                if (t != null && v != null) Sample(t, v) else null
-            }
-            Slot(f[0], f[1].toIntOrNull(), time, f[3] == "1", history)
+            Slot(f[0], f[1].toIntOrNull(), time, f[3] == "1", samples(f[4]))
         }
     }
 }

@@ -11,6 +11,9 @@ class BatteryStore(context: Context) {
     val name: String? get() = prefs.getString("device_name", null)
     val slots: List<Slot> get() = BatteryState.decode(prefs.getString("slots", null))
 
+    /** Kept per keyboard. */
+    val log: Map<String, List<Sample>> get() = BatteryState.decodeLog(prefs.getString("log_$address", null))
+
     fun select(address: String, name: String) {
         val editor = prefs.edit()
         // Values of another keyboard must not be shown for this one.
@@ -26,15 +29,18 @@ class BatteryStore(context: Context) {
     fun record(outcome: ReadOutcome) {
         // The user switched keyboards while this read was running.
         if (outcome.address != address) return
+        val now = System.currentTimeMillis()
         val next = if (outcome.error != null && outcome.readings.isEmpty()) {
             BatteryState.failed(slots)
         } else {
             BatteryState.merge(
                 slots,
                 outcome.labels.zip(outcome.readings.map { it.percent }),
-                System.currentTimeMillis()
+                now
             )
         }
-        prefs.edit().putString("slots", BatteryState.encode(next)).apply()
+        prefs.edit().putString("slots", BatteryState.encode(next))
+            .putString("log_$address", BatteryState.encodeLog(BatteryState.log(log, next, now)))
+            .apply()
     }
 }

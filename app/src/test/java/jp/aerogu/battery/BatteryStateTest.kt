@@ -64,6 +64,20 @@ class BatteryStateTest {
     }
 
     @Test
+    fun logKeepsOneValuePerHalfHourForSevenDays() {
+        var log = emptyMap<String, List<Sample>>()
+        val day = 24 * 60 * minute
+        for (time in 0L..8 * day step 15 * minute) {
+            log = BatteryState.log(log, listOf(Slot("L", 80, time, true), Slot("R", 70, time, false)), time)
+        }
+        assertEquals(7 * 48 + 1, log["L"]!!.size)
+        assertEquals(day, log["L"]!!.first().timeMs)
+        assertEquals(emptyList<Sample>(), log["R"])
+        assertEquals(log, BatteryState.decodeLog(BatteryState.encodeLog(log)))
+        assertEquals(emptyMap<String, List<Sample>>(), BatteryState.decodeLog(null))
+    }
+
+    @Test
     fun encodingRoundTrips() {
         val slots = run(Triple(0L, 89, 0), Triple(minute, 0, 44))
         assertEquals(slots, BatteryState.decode(BatteryState.encode(slots)))
