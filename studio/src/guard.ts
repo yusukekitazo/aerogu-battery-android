@@ -48,12 +48,12 @@ export function readSubsystems(response: Uint8Array, into: Map<number, string>):
   }
 }
 
-export function isAllowed(request: Uint8Array, subsystems: Map<number, string>): boolean {
+export function isAllowed(request: Uint8Array, subsystems: Map<number, string>, allowReset = false): boolean {
   try {
     const parts = fields(request).filter((f) => f.no !== 1);
     if (parts.length !== 1 || !parts[0].bytes) return false;
     const { no, bytes } = parts[0];
-    if (no === 3) return only(bytes, CORE);
+    if (no === 3) return only(bytes, allowReset ? [...CORE, 4] : CORE);
     if (no === 4) return only(bytes, BEHAVIORS);
     if (no === 5) return only(bytes, KEYMAP);
     if (no !== 100) return false;
@@ -97,8 +97,9 @@ export interface ByteTransport {
   writable: WritableStream<Uint8Array>;
 }
 
-/** `onRefused` gets false for reads of modules this app does not know. */
-export function guard<T extends ByteTransport>(inner: T, onRefused: (isWrite: boolean) => void): T {
+/** `onRefused` gets false for reads of modules this app does not know.
+ * `allowReset` is set only after the user agreed to clear the stored keymap. */
+export function guard<T extends ByteTransport>(inner: T, onRefused: (isWrite: boolean) => void, allowReset = false): T {
   const subsystems = new Map<number, string>();
   let controller: ReadableStreamDefaultController<Uint8Array>;
   const reader = inner.readable.getReader();
@@ -129,7 +130,7 @@ export function guard<T extends ByteTransport>(inner: T, onRefused: (isWrite: bo
     async write(chunk) {
       collect(chunk);
       for (let m = ready.shift(); m; m = ready.shift()) {
-        if (isAllowed(m, subsystems)) await writer.write(frame(m));
+        if (isAllowed(m, subsystems, allowReset)) await writer.write(frame(m));
         else { onRefused(!isUnknownModule(m, subsystems)); controller.enqueue(refusal(m)); }
       }
     },

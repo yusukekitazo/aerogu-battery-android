@@ -27,7 +27,7 @@ class Github(private val token: String) {
     }
 
     fun request(method: String, path: String, body: String?): Reply {
-        require(method == "GET" || method == "PUT") { "bad method" }
+        require(method in setOf("GET", "POST", "PATCH")) { "bad method" }
         val connection = open(path)
         return try {
             connection.requestMethod = method

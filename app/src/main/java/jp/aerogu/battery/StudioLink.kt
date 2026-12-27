@@ -24,7 +24,7 @@ import java.util.UUID
  * exposed to the bundled pages as `AeroguBle`. State lives on the main thread.
  */
 @SuppressLint("MissingPermission")
-class StudioLink(context: Context, private val web: WebView, private val address: String) {
+class StudioLink(context: Context, private val web: WebView) {
 
     companion object {
         private val SERVICE = UUID.fromString("00000000-0196-6107-c967-c5cfb1c2482a")
@@ -69,6 +69,7 @@ class StudioLink(context: Context, private val web: WebView, private val address
     private fun start() {
         stop()
         guarded {
+            val address = BatteryStore(app).address
             val manager = app.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             val device = if (!BatteryReader.hasPermission(app)) null else
                 manager?.getConnectedDevices(BluetoothProfile.GATT)?.firstOrNull { it.address == address }

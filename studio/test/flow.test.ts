@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { centralFile, commit, firmwareArtifact, FlowError, latestGoodRun, listKeymaps, listRepos, loadSource, selectable, waitForBuild, type Github } from "../src/flow";
+import { createHash } from "node:crypto";
+import { centralFile, commitFiles, firmwareArtifact, FlowError, listKeymaps, listRepos, loadProject, otherFile, selectable, waitForBuild, type Github } from "../src/flow";
 
 const ok = (o: unknown) => ({ status: 200, body: JSON.stringify(o) });
 const repo = { full_name: "y/zmk-keyboard-aerogu34", default_branch: "main" };
@@ -18,17 +19,51 @@ test("repository and keymap are found from the keyboard's name", async () => {
   assert.equal((await listKeymaps(gh, repo, "Aerogu34")).match, "config/aerogu34.keymap");
 });
 
-test("the file survives a round trip byte for byte, and the old version is named", async () => {
-  const text = "/* 日本語 */\r\n&kp A\n";
-  let sent: any;
-  const gh: Github = async (m, _p, body) => {
-    if (m === "PUT") { sent = body; return ok({ commit: { sha: "c" }, content: { sha: "b2" } }); }
-    return ok({ content: Buffer.from(text).toString("base64").replace(/(.{10})/g, "$1\n"), sha: "b1", encoding: "base64" });
+/** Just enough of GitHub's git database. */
+function fakeGit(initial: Record<string, string>) {
+  const sha = (s: string) => createHash("sha1").update(s).digest("hex");
+  const blobs = new Map<string, string>(), trees = new Map<string, Record<string, string>>(), commits = new Map<string, { tree: string; message: string }>();
+  const addTree = (files: Record<string, string>) => { const id = sha(JSON.stringify(files)); trees.set(id, files); for (const c of Object.values(files)) blobs.set(sha(c), c); return id; };
+  const addCommit = (tree: string, message: string) => { const id = sha(tree + message + commits.size); commits.set(id, { tree, message }); return id; };
+  const state = { head: addCommit(addTree(initial), "init"), get files() { return trees.get(commits.get(state.head)!.tree)!; }, commits, push(f: Record<string, string>) { state.head = addCommit(addTree({ ...state.files, ...f }), "other"); } };
+  const gh: Github = async (method, path, body: any) => {
+    const p = path.replace("/repos/y/zmk-keyboard-aerogu34/git", "");
+    if (method === "POST" && p === "/trees") return ok({ sha: addTree({ ...trees.get(body.base_tree), ...Object.fromEntries(body.tree.map((e: any) => [e.path, e.content])) }) });
+    if (method === "POST" && p === "/commits") return ok({ sha: addCommit(body.tree, body.message) });
+    if (method === "PATCH") { assert.equal(body.force, false); state.head = body.sha; return ok({}); }
+    if (p.startsWith("/ref/")) return ok({ object: { sha: state.head } });
+    if (p.startsWith("/commits/")) return ok({ tree: { sha: commits.get(p.split("/")[2])!.tree } });
+    if (p.startsWith("/blobs/")) return ok({ content: Buffer.from(blobs.get(p.split("/")[2])!).toString("base64").replace(/(.{10})/g, "$1\n") });
+    const id = p.split("/")[2].split("?")[0];
+    const files = trees.get(id === "main" ? commits.get(state.head)!.tree : commits.get(id)?.tree ?? id)!;
+    return ok({ tree: Object.entries(files).map(([path, c]) => ({ path, sha: sha(c), type: "blob", mode: path.endsWith(".conf") ? "100755" : "100644" })) });
   };
-  const s = await loadSource(gh, target);
-  assert.equal(s.text, text);
-  assert.deepEqual(await commit(gh, target, s.sha, s.text, "m"), { commit: "c", blob: "b2" });
-  assert.deepEqual([Buffer.from(sent.content, "base64").toString(), sent.sha, sent.branch], [text, "b1", "main"]);
+  return { gh, state };
+}
+
+test("several files go into one commit, and undo restores them byte for byte", async () => {
+  const initial = { "config/aerogu34.keymap": "/* 日本語 */\r\n&kp A\n", "config/aerogu34_right.conf": "A=1", "config/other.conf": "B", "boards/shields/aerogu34/a.overlay": "x", "boards/shields/zzz/z.overlay": "z", "README.md": "r" };
+  const { gh, state } = fakeGit(initial);
+  const loaded = await loadProject(gh, target);
+  assert.deepEqual(Object.keys(loaded.files).sort(), ["boards/shields/aerogu34/a.overlay", "config/aerogu34.keymap", "config/aerogu34_right.conf"]);
+  assert.equal(loaded.files["config/aerogu34.keymap"], initial["config/aerogu34.keymap"]);
+  const edited = { "config/aerogu34.keymap": "new", "config/aerogu34_right.conf": "A=2" };
+  const done = await commitFiles(gh, target, edited, loaded.entries, "m");
+  assert.equal(state.commits.size, 2);
+  assert.deepEqual(state.files, { ...initial, ...edited });
+  const undo = Object.fromEntries(Object.keys(edited).map((p) => [p, loaded.files[p]]));
+  await commitFiles(gh, target, undo, done.entries, "undo");
+  assert.deepEqual(state.files, initial);
+});
+
+test("nothing is written when the file changed on GitHub meanwhile", async () => {
+  const { gh, state } = fakeGit({ "config/aerogu34.keymap": "a", "README.md": "r" });
+  const loaded = await loadProject(gh, target);
+  state.push({ "README.md": "r2" });
+  await commitFiles(gh, target, { "config/aerogu34.keymap": "b" }, loaded.entries, "m");
+  assert.equal(state.files["README.md"], "r2");
+  await assert.rejects(commitFiles(gh, target, { "config/aerogu34.keymap": "c" }, loaded.entries, "m"), /ほかで変更/);
+  assert.equal(state.files["config/aerogu34.keymap"], "b");
 });
 
 test("build wait: tolerates lost connections, gives up when nothing starts", async () => {
@@ -42,9 +77,9 @@ test("build wait: tolerates lost connections, gives up when nothing starts", asy
 test("artifact and half selection", async () => {
   assert.equal(await firmwareArtifact(async () => ok({ artifacts: [{ id: 1, name: "log", expired: false }, { id: 2, name: "firmware", expired: false }] }), "r", 1), 2);
   await assert.rejects(firmwareArtifact(async () => ok({ artifacts: [{ id: 2, name: "firmware", expired: true }] }), "r", 1), FlowError);
-  await assert.rejects(latestGoodRun(async () => ok({ workflow_runs: [] }), target), FlowError);
   const a34 = ["aerogu34_left.uf2", "aerogu34_right.uf2", "aerogu34_right_prospector.uf2", "settings_reset.uf2"];
   assert.equal(centralFile(a34), "aerogu34_right.uf2");
+  assert.equal(otherFile(a34, "aerogu34_right.uf2"), "aerogu34_left.uf2");
   assert.equal(centralFile(["mona2_l rgbled_adapter-seeeduino_xiao_ble-zmk.uf2", "mona2_r rgbled_adapter-seeeduino_xiao_ble-zmk.uf2", "settings_reset-seeeduino_xiao_ble-zmk.uf2"]), "mona2_r rgbled_adapter-seeeduino_xiao_ble-zmk.uf2");
   assert.equal(centralFile(["a.uf2", "b.uf2"]), null);
   assert.equal(centralFile(["a.uf2", "b.uf2"], "b.uf2"), "b.uf2");

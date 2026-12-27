@@ -1,0 +1,37 @@
+import type { ByteTransport } from "../src/guard";
+import { cells, parseKeymap, sourceDefines } from "../src/keymap";
+import { bytesField, deframer, fields, frame, varintField } from "../src/wire";
+
+const NAMES: Record<string, string> = { kp: "Key Press", trans: "Transparent", mo: "Momentary Layer", lt: "Layer-Tap", mt: "Mod-Tap", bt: "Bluetooth", mkp: "Mouse Key Press", sk: "Sticky Key", bootloader: "Bootloader", studio_unlock: "Studio Unlock" };
+
+/** A keyboard running firmware built from `source`. */
+export function keyboard(source: string, locked = false) {
+  const labels = [...Object.keys(NAMES)];
+  const id = (l: string) => { if (!labels.includes(l)) labels.push(l); return labels.indexOf(l) + 100; };
+  const defines = sourceDefines(source);
+  const bind = (b: number, p: (number | null)[]) => [...varintField(1, b * 2), ...(p[0] ? varintField(2, p[0]) : []), ...(p[1] ? varintField(3, p[1]) : [])];
+  const layers = parseKeymap(source).map((l) => l.bindings.map((b) => bind(id(b.label), cells(b, defines))));
+  const set: number[][] = [], log: number[] = [];
+  let c!: ReadableStreamDefaultController<Uint8Array>;
+  const reply = (n: number, sub: number, body: number[]) => { for (const b of frame(Uint8Array.from(bytesField(1, [...varintField(1, n), ...bytesField(sub, body)])))) c.enqueue(Uint8Array.of(b)); };
+  const feed = deframer((m) => {
+    const [n, call] = fields(m);
+    const [r] = fields(call.bytes!);
+    log.push(call.no * 100 + r.no);
+    if (call.no === 5 && r.no === 1) return reply(n.value, 5, bytesField(1, layers.flatMap((l, i) => bytesField(1, [...varintField(1, i), ...bytesField(2, [65]), ...l.flatMap((b) => bytesField(3, b))]))));
+    if (call.no === 5 && r.no === 5) return reply(n.value, 5, varintField(5, 1));
+    if (call.no === 5 && r.no === 2) {
+      if (locked) return reply(n.value, 2, varintField(2, 1));
+      const f = fields(r.bytes!);
+      set.push([f.find((x) => x.no === 1)!.value, f.find((x) => x.no === 2)!.value, ...[...f.find((x) => x.no === 3)!.bytes!]]);
+      return reply(n.value, 5, varintField(2, 0));
+    }
+    if (call.no === 4 && r.no === 1) return reply(n.value, 4, bytesField(1, bytesField(1, labels.flatMap((_, i) => (i + 100 < 128 ? [i + 100] : [((i + 100) & 127) | 128, 1])))));
+    if (call.no === 4 && r.no === 2) { const i = fields(r.bytes!)[0].value; const l = labels[i - 100]; return reply(n.value, 4, bytesField(2, [...varintField(1, i), ...bytesField(2, new TextEncoder().encode(NAMES[l] ?? l.toUpperCase()))])); }
+    if (call.no === 100 && r.no === 1) return reply(n.value, 100, bytesField(1, bytesField(1, [...varintField(1, 3), ...bytesField(2, new TextEncoder().encode("cormoran__devtool"))])));
+    reply(n.value, call.no, varintField(r.no, 1));
+  });
+  const t: ByteTransport = { label: "x", abortController: new AbortController(), readable: new ReadableStream({ start: (x) => { c = x; } }), writable: new WritableStream({ write: feed }) };
+  return { t, set, log, id, bind, layers };
+}
+

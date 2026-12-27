@@ -11,9 +11,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: "22" }
       - run: |
-          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
-          git config --global --add url."https://github.com/".insteadOf "git@github.com:"
-          cd studio && npm ci --no-audit --no-fund && npm run build && dya/build.sh > /dev/null
+          cd studio && npm ci --no-audit --no-fund && npm run build
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "17", cache: gradle }
       - run: ./gradlew --no-daemon -q assembleDebug

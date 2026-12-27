@@ -19,20 +19,9 @@ class BatteryStore(context: Context) {
     }
 
     // Keymap work is kept per keyboard, so each one has its own repository.
-    /** Bindings handed over by Studio, waiting to be written into the firmware. */
-    val keymap: String? get() = prefs.getString("keymap_$address", null)
-    val target: String? get() = prefs.getString("target_$address", null)
-    val job: String? get() = prefs.getString("job_$address", null)
-
-    fun setKeymap(json: String?) = prefs.edit().putString("keymap_$address", json).apply()
-    fun setTarget(json: String) = prefs.edit().putString("target_$address", json).apply()
-
-    /** A finished job (null) also settles the handed over bindings. */
-    fun setJob(json: String?) {
-        val editor = prefs.edit().putString("job_$address", json)
-        if (json == null) editor.remove("keymap_$address")
-        editor.apply()
-    }
+    fun load(key: String): String? = prefs.getString("${key}_$address", null)
+    fun save(address: String, key: String, json: String?) =
+        prefs.edit().putString("${key}_$address", json).apply()
 
     fun record(outcome: ReadOutcome) {
         // The user switched keyboards while this read was running.

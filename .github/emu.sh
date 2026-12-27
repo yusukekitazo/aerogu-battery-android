@@ -12,24 +12,31 @@ adb shell am force-stop $P
 python3 - > prefs.xml <<'P'
 import json
 from xml.sax.saxutils import escape
-dev={"device":"Aerogu34","layers":[],"behaviors":[]}
-A='AA:BB:CC:DD:EE:FF'
-print('<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="device_address">%s</string><string name="device_name">Aerogu34</string><string name="slots">%s</string><string name="keymap_%s">%s</string></map>'%(A,"L|89|1798371555000|1|1798371555000:89;R|18|1798371555000|1|1798371555000:18",A,escape(json.dumps(dev))))
+A='AA:BB:CC:DD:EE:FF'; v=json.load(open('.github/seed.json'))
+print('<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="device_address">%s</string><string name="device_name">Aerogu34</string><string name="slots">%s</string>%s</map>'%(A,"L|89|1798371555000|1|1798371555000:89;R|18|1798371555000|1|1798371555000:18",''.join('<string name="%s_%s">%s</string>'%(k,A,escape(json.dumps(x))) for k,x in v.items())))
 P
+cat > tap.py <<'Q'
+import re,subprocess,sys
+sh=lambda *a: subprocess.run(['adb','shell',*a],capture_output=True).stdout.decode()
+sh('uiautomator','dump','/sdcard/u.xml'); s=sh('cat','/sdcard/u.xml')
+hits=[]
+for n in re.findall(r'<node[^>]*>',s):
+    t=(re.search(r' text="([^"]*)"',n) or [0,''])[1] or (re.search(r'content-desc="([^"]*)"',n) or [0,''])[1]; b=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n)[1])))
+    if re.fullmatch(sys.argv[1],t,re.I): hits.append(((b[0]+b[2])//2,(b[1]+b[3])//2))
+print('TAP',sys.argv[1],hits)
+if hits: sh('input','tap',*map(str,hits[-1]))
+Q
 adb push prefs.xml /data/local/tmp/p.xml > /dev/null
 U=$(adb shell stat -c %U:%G /data/data/$P | tr -d '\r')
 adb shell "mkdir -p /data/data/$P/shared_prefs; cp /data/local/tmp/p.xml /data/data/$P/shared_prefs/aerogu_battery.xml; chown -R $U /data/data/$P/shared_prefs; restorecon -R /data/data/$P"
 adb logcat -c
 adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main2 3
-adb shell input tap 540 880; shot pin 5
-adb shell uiautomator dump /sdcard/u.xml > /dev/null; adb shell cat /sdcard/u.xml > u.xml; python3 - > xy <<'Q'
-import re
-s=open('u.xml',encoding='utf-8').read()
-for n in re.findall(r'<node[^>]*>',s):
-    t=re.search(r'text="([^"]*)"',n)[1]; b=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n)[1])))
-    if re.match(r'(add|追加)',t,re.I) and 'Button' in n: print((b[0]+b[2])//2,(b[1]+b[3])//2)
-Q
-echo "XY $(cat xy)"; adb shell input tap $(head -1 xy); sleep 4; adb shell input keyevent HOME; shot home 4
+python3 tap.py キー; shot keys 4
+python3 tap.py コンボ; shot combos 2; python3 tap.py ボール; shot ball 2
+adb shell input keyevent BACK; shot back 2
+python3 tap.py 'FWに反映.*'; shot review 2
+python3 tap.py ホーム; sleep 1; python3 tap.py 'キーマップを読み込む.*'; shot token 2; adb shell input keyevent BACK; sleep 1
+python3 tap.py 'ウィジェットを追加.*'; shot pin 5; python3 tap.py '(add|追加)( to home screen)?'; sleep 4; adb shell input keyevent HOME; shot home 4
 adb shell dumpsys jobscheduler | grep -A2 "$P/.BatteryJob" | head -6
 adb shell cmd jobscheduler run -f $P 1; shot home2 6
 adb logcat -d | grep -E "AndroidRuntime|FATAL|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|AppWidgetHostView" | head -40
