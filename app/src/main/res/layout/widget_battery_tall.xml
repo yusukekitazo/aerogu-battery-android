@@ -4,7 +4,8 @@
     android:id="@+id/widget_root"
     style="@style/WidgetRoot"
     android:paddingHorizontal="16dp"
-    android:paddingVertical="12dp">
+    android:paddingVertical="12dp"
+    android:orientation="vertical">
     <LinearLayout
         android:orientation="vertical"
         android:layout_width="match_parent"

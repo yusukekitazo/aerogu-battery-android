@@ -37,8 +37,8 @@ adb shell cmd uimode night yes; shot dark 3; python3 tap.py ホーム; shot dark
 adb shell cmd uimode night no; sleep 2
 adb shell input swipe 540 1800 540 200 300; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; python3 tap.py 'ウィジェットを追加.*'; shot sizes 2
 for t in 4×3 4×2 4×1 2×3 2×2 2×1 1×1; do python3 tap.py "$t.*"; sleep 4; [ $t = 4×3 ] && shot pin 1; python3 tap.py '(add|追加)( to home screen)?'; sleep 4; done
-adb shell input keyevent HOME; shot home 4; for p in 1 2 3; do adb shell input swipe 900 1200 100 1200 200; shot page$p 3; done
-adb shell cmd uimode night yes; shot night3 4; for p in 2 1 0; do adb shell input swipe 100 1200 900 1200 200; shot night$p 3; done
+adb shell input keyevent HOME; shot home 4; adb shell input swipe 100 1200 900 1200 200; shot pageA 3; adb shell input swipe 900 1200 100 1200 200; sleep 2
+adb shell cmd uimode night yes; shot night 4
 python3 tap.py '反映 1'; shot openfw 5; adb shell input keyevent HOME; sleep 2
 adb shell dumpsys jobscheduler | grep -A2 "$P/.BatteryJob" | head -6
 adb shell cmd jobscheduler run -f $P 1; shot home2 6
