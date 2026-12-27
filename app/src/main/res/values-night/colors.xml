@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_background">#FF181818</color>
+    <color name="widget_background">#FF222222</color>
+    <color name="widget_line">#FF383838</color>
+    <color name="widget_text">#FFE8E8E8</color>
+    <color name="widget_text_old">#80E8E8E8</color>
+    <color name="widget_text_status">#FFA0A0A0</color>
+    <color name="widget_low">#FFE87979</color>
+    <color name="widget_bar">#FF8FD0A8</color>
+</resources>

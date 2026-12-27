@@ -2,6 +2,7 @@ package jp.aerogu.battery
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.res.Configuration
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -39,11 +40,18 @@ class BundledWeb(private val activity: Activity, private val folder: String) : W
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 WindowInsets.CONSUMED
             }
-            // The pages are always dark.
+            fitTheme(activity)
+        }
+
+        fun isDark(activity: Activity) = activity.resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+        /** The page and the system bar icons follow light and dark mode. */
+        fun fitTheme(activity: Activity) {
             val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             activity.window.decorView.post {
-                activity.window.insetsController?.setSystemBarsAppearance(0, light)
+                activity.window.insetsController?.setSystemBarsAppearance(if (isDark(activity)) 0 else light, light)
             }
         }
     }

@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="app_background">#FF171B26</color>
-    <color name="widget_background">#E6171B26</color>
-    <color name="widget_text">#FFEEF0F7</color>
-    <color name="widget_text_old">#80EEF0F7</color>
-    <color name="widget_text_status">#FFA5ADC4</color>
-    <color name="widget_low">#FFFF9D8A</color>
-    <color name="widget_bar">#FFB9C6FF</color>
+    <color name="app_background">#FFF0F0F0</color>
+    <color name="widget_background">#FFFAFAFA</color>
+    <color name="widget_line">#FFDADADA</color>
+    <color name="widget_text">#FF222222</color>
+    <color name="widget_text_old">#80222222</color>
+    <color name="widget_text_status">#FF666666</color>
+    <color name="widget_low">#FF9A0000</color>
+    <color name="widget_bar">#FF2C7A4B</color>
 </resources>

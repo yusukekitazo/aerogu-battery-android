@@ -32,11 +32,12 @@ adb shell "mkdir -p /data/data/$P/shared_prefs; cp /data/local/tmp/p.xml /data/d
 adb logcat -c
 adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main2 3
 python3 tap.py キー; shot keys 4
+adb shell cmd uimode night yes; shot dark 3; python3 tap.py ホーム; shot darkhome 2
 python3 tap.py コンボ; shot combos 2; python3 tap.py ボール; shot ball 2
 adb shell input keyevent BACK; shot back 2
-python3 tap.py 'FWに反映.*'; shot review 2
-python3 tap.py ホーム; sleep 1; python3 tap.py 'キーマップを読み込む.*'; shot token 2; adb shell input keyevent BACK; sleep 1
-python3 tap.py 'ウィジェットを追加.*'; shot pin 5; python3 tap.py '(add|追加)( to home screen)?'; sleep 4; adb shell input keyevent HOME; shot home 4
+python3 tap.py 'FWに反映する'; shot review 2
+python3 tap.py ホーム; sleep 1; python3 tap.py 'GitHubとつなぐ'; shot token 2; adb shell input keyevent BACK; sleep 1
+adb shell input swipe 540 1800 540 300 300; sleep 1; python3 tap.py 'ウィジェットを追加.*'; shot pin 5; python3 tap.py '(add|追加)( to home screen)?'; sleep 4; adb shell input keyevent HOME; shot home 4; adb shell cmd uimode night no; shot homelight 4
 adb shell dumpsys jobscheduler | grep -A2 "$P/.BatteryJob" | head -6
 adb shell cmd jobscheduler run -f $P 1; shot home2 6
 adb logcat -d | grep -E "AndroidRuntime|FATAL|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|AppWidgetHostView" | head -40
