@@ -1,6 +1,7 @@
 package jp.aerogu.battery
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -39,7 +40,9 @@ class ReadOutcome(
  * - Reads only while the keyboard is already connected; it is never woken up.
  * - GATT operations run strictly one at a time.
  * - All callbacks and state live on the main thread.
+ * - Lint cannot see that [guarded] handles a revoked permission.
  */
+@SuppressLint("MissingPermission")
 class BatteryReader(context: Context) {
 
     companion object {
