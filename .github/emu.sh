@@ -21,17 +21,16 @@ U=$(adb shell stat -c %U:%G /data/data/$P | tr -d '\r')
 adb shell "mkdir -p /data/data/$P/shared_prefs; cp /data/local/tmp/p.xml /data/data/$P/shared_prefs/aerogu_battery.xml; chown -R $U /data/data/$P/shared_prefs; restorecon -R /data/data/$P"
 adb logcat -c
 adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main2 3
-adb shell am start -W -n $P/.StudioActivity | grep -E 'Status|Error'; shot studio 12
-adb shell am start -W -n $P/.ApplyActivity | grep -E 'Status|Error'; shot apply 6
-adb shell input keyevent BACK
-adb shell am start -W -n $P/.MainActivity > /dev/null
-adb shell uiautomator dump /sdcard/u.xml > /dev/null; B=$(adb shell cat /sdcard/u.xml | grep -oP 'text="ホーム画面にウィジェットを追加"[^>]*bounds="\K[^"]+' | head -1); echo "bounds $B"
-set -- $(echo $B | tr -c '0-9' ' '); adb shell input tap $((($1+$3)/2)) $((($2+$4)/2)); shot pin 4
-adb shell uiautomator dump /sdcard/u.xml > /dev/null; B=$(adb shell cat /sdcard/u.xml | grep -oiP 'text="Add to home screen"[^>]*bounds="\K[^"]+' | head -1); echo "bounds $B"
-[ -n "$B" ] && { set -- $(echo $B | tr -c '0-9' ' '); adb shell input tap $((($1+$3)/2)) $((($2+$4)/2)); sleep 3; }
-adb shell input keyevent HOME; shot home 5
-adb shell dumpsys jobscheduler | grep -A3 "$P/.BatteryJob" | head -8
-adb shell dumpsys appwidget | grep -m5 -A6 "$P"
-adb shell cmd jobscheduler run -f $P 1; shot home2 5
+adb shell input tap 540 880; shot pin 5
+adb shell uiautomator dump /sdcard/u.xml > /dev/null; adb shell cat /sdcard/u.xml > u.xml; python3 - > xy <<'Q'
+import re
+s=open('u.xml',encoding='utf-8').read()
+for n in re.findall(r'<node[^>]*>',s):
+    t=re.search(r'text="([^"]*)"',n)[1]; b=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n)[1])))
+    if re.match(r'(add|追加)',t,re.I) and 'Button' in n: print((b[0]+b[2])//2,(b[1]+b[3])//2)
+Q
+echo "XY $(cat xy)"; adb shell input tap $(head -1 xy); sleep 4; adb shell input keyevent HOME; shot home 4
+adb shell dumpsys jobscheduler | grep -A2 "$P/.BatteryJob" | head -6
+adb shell cmd jobscheduler run -f $P 1; shot home2 6
 adb logcat -d | grep -E "AndroidRuntime|FATAL|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|AppWidgetHostView" | head -40
 adb emu kill
