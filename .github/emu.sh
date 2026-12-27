@@ -1,7 +1,7 @@
 export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
 P=jp.aerogu.battery
-emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > /dev/null 2>&1 &
-adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 3; done; sleep 20
+emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > emu.log 2>&1 &
+timeout 90 adb wait-for-device || { cat emu.log; exit 1; }; until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 3; done; sleep 20
 adb root > /dev/null; sleep 3; adb wait-for-device
 adb install app/build/outputs/apk/debug/app-debug.apk | tail -1
 adb shell pm grant $P android.permission.BLUETOOTH_CONNECT
