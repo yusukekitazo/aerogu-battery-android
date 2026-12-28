@@ -56,6 +56,8 @@
         command = <0 0 0 0 0 0>;
         jis = <0 0 0 0 0 0>;
         os-jis = <0 0 0>;
+        first-layer = <0 0 0 0 0 0>;
+        os-first-layer = <0 0 0>;
         /* Keeps the map: it is left out of the build unless something refers to it. */
         swap = <&layout_shift_map_swap_ctrl_cmd>;
     };

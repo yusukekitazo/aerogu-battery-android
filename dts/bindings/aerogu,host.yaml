@@ -17,6 +17,16 @@ properties:
     description: |
       For jis = 2. Three values, 1 = JIS: Windows; Mac, iPhone and iPad; Android and Linux.
       A host that is not recognised counts as US.
+  first-layer:
+    type: array
+    required: true
+    description: The layer that is on while this connection is in use. 0 = none, 255 = as os-first-layer says.
+  os-first-layer:
+    type: array
+    required: true
+    description: |
+      For first-layer = 255. Three layers: Windows; Mac, iPhone and iPad; Android and Linux.
+      0 = none, also for a host that is not recognised.
   swap:
     type: phandle
     required: true
