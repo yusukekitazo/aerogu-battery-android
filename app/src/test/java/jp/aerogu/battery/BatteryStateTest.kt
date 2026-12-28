@@ -78,6 +78,16 @@ class BatteryStateTest {
     }
 
     @Test
+    fun faceFollowsTheSize() {
+        // Pixel's cells, and shorter ones such as on an unfolded screen.
+        val sizes = mapOf(
+            "MINI" to (78f to 101f), "SHORT" to (171f to 101f), "SMALL" to (171f to 224f),
+            "TALL" to (171f to 343f), "ROW" to (358f to 101f), "WIDE" to (358f to 224f), "LARGE" to (358f to 260f)
+        )
+        for ((name, size) in sizes) assertEquals(name, FaceKind.of(size.first, size.second).name)
+    }
+
+    @Test
     fun encodingRoundTrips() {
         val slots = run(Triple(0L, 89, 0), Triple(minute, 0, 44))
         assertEquals(slots, BatteryState.decode(BatteryState.encode(slots)))

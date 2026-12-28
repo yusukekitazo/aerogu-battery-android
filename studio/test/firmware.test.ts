@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { commitOf, readBuild } from "../src/bootloader";
+import { commitOf, readBuild, readPairings } from "../src/bootloader";
 import { crc16, FirmwareError, hciPacket, roleOf, serialDfu, uf2ToImage } from "../src/firmware";
 import { bytesField, varintField } from "../src/wire";
 import { bootloader, uf2 } from "./bootloader";
 import { fake, listing } from "./fake";
+import { keyboard } from "./keyboard";
 
 const STUDIO = [0x2a, 0x48, 0xc2, 0xb1, 0xcf, 0xc5, 0x67, 0xc9, 0x07, 0x61, 0x96, 0x01], SPLIT = [0x2a, 0x48, 0xc2, 0xb1, 0xcf, 0xc5, 0x67, 0xc9, 0x07, 0x71, 0x96, 0x00];
 
@@ -48,4 +50,15 @@ test("the running firmware's version", async () => {
   assert.deepEqual(await readBuild(t, 500), { version: "a7e3ff5", time: "2026-12-19T03:00:00Z" });
   assert.equal(await readBuild(fake(() => listing(["cormoran__devtool"])).t, 200), null);
   assert.deepEqual(["a7e3ff5", "v1-3-ga7e3ff5-dirty", "v1.0"].map(commitOf), ["a7e3ff5", "a7e3ff5", null]);
+});
+
+test("pairings: only used ones are listed and removed", async () => {
+  const k = keyboard(readFileSync("test/boards/aerogu34/aerogu34.keymap", "utf8"));
+  const found = (await readPairings(k.t, 300))!;
+  assert.deepEqual(found.list.map((p) => [p.index, p.name, p.active]), [[0, "", false], [1, "Fold", true], [2, "PC", false]]);
+  assert.equal(await found.unpair(found.list[0]), true);
+  assert.equal(await found.unpair(found.list[1]), null);
+  assert.equal(await found.unpair(found.list[2]), true);
+  assert.deepEqual(k.unpaired, [0, 1, 2]);
+  assert.equal(await readPairings(fake(() => listing(["zmk__device_info"])).t, 200), null);
 });

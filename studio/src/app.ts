@@ -1,6 +1,6 @@
 // The app's screens. State lives in `s`; every change redraws the screen.
 import { connectNative } from "./ble";
-import { commitOf, enterBootloader, readBuild } from "./bootloader";
+import { commitOf, enterBootloader, readBuild, readPairings, type Pairing } from "./bootloader";
 import { FirmwareError, roleOf, serialDfu, uf2ToImage, type FirmwareImage } from "./firmware";
 import {
   centralFile, commitFiles, commitMessage, firmwareArtifact, FlowError, goodRuns, listKeymaps, listRepos, loadProject,
@@ -20,6 +20,7 @@ interface NativeApp {
   setToken(token: string): void;
   openUrl(url: string): void;
   addWidget(size: string): void;
+  openBluetooth(): void;
   keepAwake(on: boolean): void;
   askPermission(): void;
   call(id: number, kind: string, argument: string): void;
@@ -46,7 +47,7 @@ interface Info {
   versions: Partial<Record<Side, Version>> | null;
 }
 type Screen =
-  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" }
+  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" }
   | { at: "update"; build: Build; halves: Halves; clean: boolean }
   | { at: "combo"; id: string | null; positions: number[]; binding: string | null }
   | { at: "macro"; label: string | null; name: string; steps: string[]; pick: number | null }
@@ -70,6 +71,7 @@ const s = {
   mismatches: null as Mismatch[] | null,
   repos: null as Repo[] | null, paths: null as { repo: Repo; paths: string[] } | null,
   runs: null as Build[] | null, versionRead: false,
+  pairings: null as Pairing[] | null,
   file: null as { name: string; size: number; central: boolean | null } | null,
   progress: null as null | { step: number; title: string; detail: string; percent?: number; choices?: { label: string; run: () => void; main?: boolean }[]; done?: boolean },
 };
@@ -282,6 +284,7 @@ async function startLive() {
 async function entered() {
   if (s.screen.at === "keys") void startLive(); else stopLive();
   if (s.screen.at === "home") void readBattery();
+  if (s.screen.at === "pairings") void loadPairings();
   if (s.screen.at === "history" && info.target) {
     s.error = "";
     try { await loadBuilds(); } catch (e) { s.error = message(e); }
@@ -457,6 +460,7 @@ const views: Record<Screen["at"], () => Child[]> = {
         row("手元のFWファイルを書き込む", ".uf2", () => go({ at: "file" })),
         info.target && row("GitHubから読み込み直す", info.target.repo.split("/")[1], () => void reload()),
         info.hasToken && row("アクセスキー", "登録済み", () => go({ at: "token" })),
+        info.permission && row("ペアリングをすべて消す", "", () => go({ at: "pairings" })),
         row("ウィジェットを追加", "", () => go({ at: "widget" })))),
     ];
   },
@@ -648,6 +652,18 @@ const views: Record<Screen["at"], () => Child[]> = {
       btn("更新する", () => { setJob({ commit: u.build.sha, run: u.build.id, title: u.build.title, time: u.build.time, halves: isSplit() ? u.halves : "central", clean: u.clean && u.halves !== "other" }); firstStep = 1; void run(download); }, "wide primary"),
     ];
   },
+  pairings: () => [
+    back({ at: "home" }, "ペアリングをすべて消す"),
+    p("キーボードが覚えている相手（スマホ、PCなど）をすべて消します。キーの割り当てや設定、左右のつながりは消えません。", "note"),
+    s.error && p(s.error, "notice bad"),
+    !s.pairings && !s.error && p("キーボードから読んでいます", "note"),
+    s.pairings && div("card", label("PAIRED DEVICES"), s.pairings.length
+      ? div("list", s.pairings.map((x) => el("div", { className: "row" }, el("span", { className: "label" }, `BT ${x.index}`), el("span", { className: "names" }, x.name || x.address.replace(/ .*/, "")), el("span", null, x.active ? "このスマホ" : x.connected ? "接続中" : ""))))
+      : p("ペアリングは残っていません。", "note")),
+    !!s.pairings?.length && p("消すと、このスマホともつながらなくなります。使う機器すべてで、登録の解除とペアリングのやり直しが必要です。", "notice"),
+    !!s.pairings?.length && btn("すべて消す", confirmUnpair, "wide danger"),
+    !!s.error && btn("もう一度読む", () => go({ at: "pairings" })),
+  ],
   widget: () => [
     back({ at: "home" }, "ウィジェットを追加"),
     p("大きいほど、できることが増えます。置いたあとに大きさを変えると、中身も切り替わります。どの大きさも、残量を押すと更新します。", "note"),
@@ -667,6 +683,69 @@ const views: Record<Screen["at"], () => Child[]> = {
     ];
   },
 };
+
+async function loadPairings() {
+  s.pairings = null; s.error = ""; draw();
+  const mine = s.screen;
+  let link: AbortController | null = null;
+  try {
+    const transport = await connectNative();
+    link = transport.abortController;
+    if (s.screen !== mine) return link.abort();
+    quiet = link;
+    const found = await readPairings(transport);
+    if (s.screen !== mine) return;
+    if (found) s.pairings = found.list;
+    else s.error = `このキーボードのFWでは、アプリから消せません。${clearAllKey()}`;
+  } catch (e) { if (s.screen === mine) s.error = message(e); }
+  link?.abort();
+  if (quiet === link) quiet = null;
+  if (s.screen === mine) draw();
+}
+
+/** The key that does the same without the app. */
+function clearAllKey(): string {
+  for (const l of project?.layers() ?? []) for (const [i, b] of l.bindings.entries()) if (b === "&bt BT_CLR_ALL") return `${l.name}層の${place(i)}のキーで消せます。`;
+  return "";
+}
+
+function confirmUnpair() {
+  s.progress = {
+    step: -1, title: "ペアリングをすべて消しますか？", detail: `${s.pairings!.length}台分の登録が消えます。元には戻せません。`,
+    choices: [{ label: "やめる", main: true, run: () => { s.progress = null; draw(); } }, { label: "すべて消す", run: () => void unpairAll() }],
+  };
+  draw();
+}
+
+async function unpairAll() {
+  s.progress = { step: -1, title: "ペアリングを消しています", detail: "" }; draw();
+  let link: AbortController | null = null, sent = false, failed = 0;
+  try {
+    const transport = await connectNative();
+    link = transport.abortController;
+    const found = await readPairings(transport);
+    if (!found) throw new LiveError("キーボードが応答しません。何も消していません。");
+    // The one this phone uses last: removing it cuts the connection.
+    for (const x of [...found.list].sort((a, b) => Number(a.active) - Number(b.active))) {
+      const begun = Date.now(), done = await found.unpair(x);
+      // Removing this phone ends the connection at once; silence is something else.
+      if (x.active && done === null && Date.now() - begun > 7500) throw new LiveError("キーボードの返事がなく、消えたか確かめられません。もう一度開いて、残りを確かめてください。");
+      if (x.active) sent = done !== false; else if (!done) failed++;
+      if (!x.active && done === null) throw new LiveError("途中で接続が切れました。もう一度開いて、残りを確かめてください。");
+    }
+    if (found.list.some((x) => x.active) && !sent) failed++;
+    if (failed) throw new LiveError(`${failed}台分を消せませんでした。もう一度開いて、残りを確かめてください。`);
+    s.progress = {
+      step: -1, title: "ペアリングを消しました", detail: `次に、スマホのBluetooth設定で「${info.name}」の登録を解除してから、もう一度ペアリングしてください。PCなど、ほかの機器でも同じです。`,
+      choices: [{ label: "Bluetooth設定を開く", main: true, run: () => AeroguApp.openBluetooth() }, { label: "ホームに戻る", run: finish }],
+    };
+  } catch (e) {
+    s.progress = { step: -1, title: "止まりました", detail: message(e), choices: [{ label: "戻る", main: true, run: () => { s.progress = null; go({ at: "pairings" }); } }] };
+  }
+  link?.abort();
+  s.pairings = null;
+  draw();
+}
 
 /** The sizes of BatteryWidget.kt. */
 const WIDGETS = [
@@ -756,7 +835,7 @@ function progressView(): Child[] {
   const words = { done: ["済み", "ok"], now: ["作業中", "now"], wait: ["待ち", ""] } as Record<string, [string, string]>;
   const both = flashing.filter((f) => f.side);
   return [
-    top("Firmware update", g.step < 0 ? "お知らせ" : firstStep ? "FWを書き込む" : "FWに反映"),
+    top(g.step < 0 ? "ZMK Keyboard" : "Firmware update", g.step < 0 ? "お知らせ" : firstStep ? "FWを書き込む" : "FWに反映"),
     div("card",
       div("said", g.title),
       g.step === 3 && both.length === flashing.length && div("halves", both.map((f, i) => {
