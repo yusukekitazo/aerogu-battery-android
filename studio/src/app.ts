@@ -62,7 +62,7 @@ interface Info {
   hosts: { list?: Host[]; usbFirst?: boolean | null; names?: Record<string, string> } | null;
 }
 type Screen =
-  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" | "hosts" | "health" | "switches" }
+  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" | "hosts" | "health" | "switches" | "settings" }
   | { at: "layers"; pick: number | null; name: string }
   | { at: "hostname"; index: number }
   | { at: "update"; build: Build; halves: Halves; clean: boolean }
@@ -140,8 +140,10 @@ const NAV: [Screen["at"], string, string][] = [
   ["keys", "キー", '<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>'],
   ["combos", "コンボ", '<rect x="3" y="5" width="7" height="7" rx="2"/><rect x="14" y="5" width="7" height="7" rx="2"/><path d="M6.500 16v1.500a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V16"/>'],
   ["ball", "ボール", '<circle cx="12" cy="12" r="8"/><circle cx="9.500" cy="9.500" r="1.500"/>'],
+  ["hosts", "ペアリング", '<path d="M7 7.500l10 9-5 4.500V3l5 4.500-10 9"/>'],
+  ["settings", "設定", '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'],
 ];
-const PARENT: Partial<Record<Screen["at"], Screen["at"]>> = { layers: "keys", switches: "health", tap: "combos", hold: "combos", combo: "combos", macro: "combos", gesture: "ball", hostname: "hosts", pairings: "hosts" };
+const PARENT: Partial<Record<Screen["at"], Screen["at"]>> = { layers: "keys", switches: "health", tap: "combos", hold: "combos", combo: "combos", macro: "combos", gesture: "ball", hostname: "hosts", pairings: "hosts", health: "settings", sleep: "settings", history: "settings", file: "settings", token: "settings", theme: "settings", live: "settings", widget: "settings" };
 const hasBall = () => !!project && (project.get("cpi") !== undefined || project.gestures().length > 0);
 
 let lastAt = "", awake = false;
@@ -158,7 +160,9 @@ function draw(top = false) {
   } catch (e) {
     content = [p(e instanceof Error ? e.message : String(e), "notice bad"), btn("読み込み直す", () => void reload(true))];
   }
-  const tab = PARENT[at] ?? (NAV.some(([n]) => n === at) ? at : "home");
+  let tab: Screen["at"] = at;
+  while (PARENT[tab]) tab = PARENT[tab]!;
+  if (!NAV.some(([n]) => n === tab)) tab = "home";
   app.replaceChildren(
     el("main", null, ...content),
     ...(s.progress ? [] : [el("nav", { "aria-label": "画面" }, NAV.filter(([n]) => n !== "ball" || !project || hasBall()).map(([n, label, icon]) =>
@@ -237,7 +241,8 @@ function place(position: number): string {
 const keyLabel = (i: number) => cap(project!.layers()[0].bindings[i], layerNames(), own()).main || `${i}番`;
 
 function capView(binding: string, state: string, i: number, onclick: () => void) {
-  const { main, sub } = cap(binding, layerNames(), own());
+  const { main: full, sub } = cap(binding, layerNames(), own());
+  const main = full.length > 7 ? `${full.slice(0, 5)}…` : full; // the name of a macro
   const size = main.length > 5 ? 8 : main.length > 3 ? 10 : main.length > 1 ? 13 : 17;
   return btn([el("span", { style: { fontSize: `${size}px` } }, main), !!sub && el("small", null, sub)], onclick, `k ${main ? "" : "none"} ${state}`, { "aria-label": `${place(i)} ${say(binding)}` });
 }
@@ -725,12 +730,6 @@ function picture(ids: number[], pct: number, low = false) {
 }
 
 /** The paired devices on the home screen, as last read. */
-function hostRows(): Child[] {
-  const open = () => go({ at: "hosts" }), h = project && !project.hostsProblem() ? project.hosts() : null;
-  const rows = (info.hosts?.list ?? []).flatMap((x, i) => (i && x.paired ? [btn([el("span", { className: "names" }, hostTitle(i)), el("span", null, h ? `${i}番・${outcome(h, i, x.os).jis ? "JIS" : "US"}` : `${i}番`)], open, "row")] : []));
-  return [...rows, row(rows.length ? "ペアリングと配列を設定" : "ペアリングの状況と配列", "", open)];
-}
-
 const row = (name: string, value: string, onclick: () => void) => btn([el("span", { className: "names" }, name), el("span", null, value)], onclick, "row");
 
 const views: Record<Screen["at"], () => Child[]> = {
@@ -741,7 +740,6 @@ const views: Record<Screen["at"], () => Child[]> = {
     const fresh = info.slots.some((x) => x.fresh);
     const clock = time ? new Date(time).toLocaleTimeString("ja-JP", { hour: "numeric", minute: "2-digit" }) : "";
     const n = changes().length;
-    const sleepMinutes = project?.get("sleep");
     const status = s.reading && !time ? chip("読み取り中") : fresh ? chip("接続中", "ok") : chip("未接続");
     return [
       brand("aerogu Studio", "キーボード"),
@@ -752,7 +750,7 @@ const views: Record<Screen["at"], () => Child[]> = {
         div("card-head", el("h2", null, info.name, status), btn("切り替え", () => go({ at: "devices" }), "ghost")),
         label("BATTERY"), batteryView(),
         !!clock && p(fresh ? `${clock} に更新${s.watching ? "・自動で更新中" : ""}` : `${clock} に読んだ値です`, "note")),
-      div("card", label("PAIRING"), div("list", ...hostRows())),
+      !!s.mismatches?.length && div("card", label("CHECK"), div("list", row("本体に残った設定", `${s.mismatches.length}か所`, () => go({ at: "stored" })))),
       !info.hasToken && div("card", label("SETUP"), p("キーや設定を変えるには、最初に1回だけGitHubとつなぎます。"), btn("GitHubとつなぐ", () => go({ at: "token" }), "wide primary")),
       s.repos && div("card", label("REPOSITORY"), el("h2", null, `${info.name} のリポジトリを選ぶ`), div("list", s.repos.map((r) => row(r.full_name, "", () => void (async () => { s.loading = "読み込み中"; draw(); try { if (await useRepo(r)) { s.loading = ""; await reload(); } } catch (e) { s.error = message(e); s.loading = ""; draw(); } })())))),
       s.paths && div("card", label("KEYMAP"), el("h2", null, "キーマップのファイルを選ぶ"), div("list", s.paths.paths.map((path) => row(path, "", () => { setTarget({ repo: s.paths!.repo.full_name, branch: s.paths!.repo.default_branch, path }); void reload(); })))),
@@ -760,17 +758,27 @@ const views: Record<Screen["at"], () => Child[]> = {
         info.job ? [p("FWへの反映が途中で止まっています。"), btn("続きから進める", () => void resume(), "wide primary"), btn("やめる", () => { setJob(null); draw(); }, "wide")]
           : n > 0 ? [div("", p("まだFWに入れていない変更", "note"), el("p", { className: "count" }, String(n), el("small", null, "か所"))), btn("FWに反映する", () => go({ at: "review" }), "wide primary")]
           : updateView()),
-      div("card", label("SETTINGS"), div("list",
-        !!s.mismatches?.length && row("本体に残った設定", `${s.mismatches.length}か所`, () => go({ at: "stored" })),
+    ];
+  },
+  settings() {
+    const sleepMinutes = project?.get("sleep");
+    const group = (name: string, ...rows: Child[]) => div("card", label(name), div("list", ...rows));
+    return [
+      top("Settings", "設定"),
+      s.error && p(s.error, "notice bad"),
+      changes().length > 0 && btn(`FWに反映する（${changes().length}か所）`, () => go({ at: "review" }), "wide primary"),
+      group("KEYBOARD",
         sleepMinutes !== undefined && row("スリープ", sleepMinutes ? `${sleepMinutes}分` : "なし", () => go({ at: "sleep" })),
+        row("診断", "", () => go({ at: "health" }))),
+      group("FIRMWARE",
         info.target && row("前のFWに戻す", "", () => go({ at: "history" })),
-        row("診断", "", () => go({ at: "health" })),
         row("手元のFWファイルを書き込む", ".uf2", () => go({ at: "file" })),
-        info.target && row("GitHubから読み込み直す", info.target.repo.split("/")[1], () => void reload()),
-        info.hasToken && row("アクセスキー", "登録済み", () => go({ at: "token" })),
-        row("画面の明るさ", THEMES.find(([t]) => t === info.theme)![1], () => go({ at: "theme" })),
+        info.target && row("GitHubから読み込み直す", info.target.repo.split("/")[1], () => { go({ at: "home" }); void reload(); }),
+        info.hasToken ? row("アクセスキー", "登録済み", () => go({ at: "token" })) : row("GitHubとつなぐ", "", () => go({ at: "token" }))),
+      group("APP",
         row("ウィジェットの残量", widgetTime(info.live ? 0 : info.minutes), () => go({ at: "live" })),
-        row("ウィジェットを追加", "", () => go({ at: "widget" })))),
+        row("ウィジェットを追加", "", () => go({ at: "widget" })),
+        row("画面の明るさ", THEMES.find(([t]) => t === info.theme)![1], () => go({ at: "theme" }))),
     ];
   },
   devices: () => [
@@ -788,7 +796,7 @@ const views: Record<Screen["at"], () => Child[]> = {
   token() {
     const input = el("input", { type: "password", className: "field", placeholder: "github_pat_…", autocomplete: "off", spellcheck: false, "aria-label": "アクセスキー" }) as HTMLInputElement;
     return [
-      back({ at: "home" }, "GitHubとつなぐ"),
+      back({ at: info.hasToken ? "settings" : "home" }, "GitHubとつなぐ"),
       div("card", label("STEPS"),
       el("ol", null, ["下のボタンでGitHubを開く（権限と「期限なし」は入力済み）", "Repository access で「All repositories」を選ぶ。あとから増えるキーボードにもそのまま使えます", "一番下の「Generate token」を押し、出てきた文字をコピーする", "ここに戻って貼り、「保存」を押す"].map((t) => el("li", null, t))),
       btn("GitHubでアクセスキーを作る", () => AeroguApp.openUrl("https://github.com/settings/personal-access-tokens/new?name=aerogu+Studio&description=Keymap+edits+and+firmware+builds&expires_in=none&contents=write&actions=read")),
@@ -1028,7 +1036,7 @@ const views: Record<Screen["at"], () => Child[]> = {
       : div("list", all.slice(0, 20).map((i) => el("div", { className: "row" }, div("names", el("span", null, INCIDENTS[i.kind]), el("div", { className: "note" }, i.detail)), el("span", null, `起動から${duration(i.uptimeS)}`))))];
     const state = { "": "今の状態です。", reading: "キーボードから読んでいます", failed: "今は読めません。キーボードをスマホにつないでください。", missing: "このキーボードのFWには、診断の機能が入っていません。" }[s.healthState];
     return [
-      back({ at: "home" }, "診断"),
+      back({ at: "settings" }, "診断"),
       div("card-head", p(state, "note"), s.healthState !== "reading" && btn("読み直す", () => void loadHealth(), "ghost")),
       s.notice && p(s.notice, "notice good"),
       project && div("card", div("list", row("キーの反応を確かめる", "", () => go({ at: "switches" })))),
@@ -1066,7 +1074,7 @@ const views: Record<Screen["at"], () => Child[]> = {
   sleep() {
     const now = project!.get("sleep")!;
     return [
-      back({ at: "home" }, "スリープ"),
+      back({ at: "settings" }, "スリープ"),
       p("使わない時間が続くと、左右とも電源をほぼ切って電池を節約します。キーを押すと戻りますが、つながるまで数秒かかります。"),
       div("grid words", [0, 5, 15, 30, 60, 120, 240].map((n) => btn(n ? `${n}分` : "なし", () => edit(() => project!.set("sleep", n)), "", { "aria-pressed": n === now }))),
       p("休止までの時間", "field-name"),
@@ -1100,7 +1108,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     ];
   },
   history: () => [
-    back({ at: "home" }, "前のFWに戻す"),
+    back({ at: "settings" }, "前のFWに戻す"),
     p("キーボードに書き込むFWだけを選びます。GitHubの内容は変わりません。", "note"),
     s.error && p(s.error, "notice bad"),
     !s.runs && !s.error && p("読み込み中", "note"),
@@ -1135,6 +1143,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     !!s.error && btn("もう一度読む", () => go({ at: "pairings" })),
   ],
   hosts() {
+    if (!info.permission || !info.address) return [top("Pairing", "ペアリングと配列"), p("先に、ホームでキーボードを選んでください。"), btn("ホームへ", () => go({ at: "home" }), "wide primary")];
     const h = project?.hosts(), problem = project?.hostsProblem(), auto = !!project?.detectsOs;
     const change = (f: (h: Hosts) => void) => edit(() => { const next = project!.hosts(); f(next); project!.setHosts(next); });
     const can = !!h && !problem;
@@ -1157,7 +1166,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const shown = [1, 2, 3, 4, 5].filter((i) => !list || list[i].paired), free = list ? [1, 2, 3, 4, 5].filter((i) => !list[i].paired) : [];
     const n = changes().length, danger = clearKeys();
     return [
-      back({ at: "home" }, "ペアリングと配列"),
+      top("Pairing", "ペアリングと配列"),
       s.error && p(s.error, "notice bad"),
       n > 0 && btn(`FWに反映する（${n}か所）`, () => go({ at: "review" }), "wide primary"),
       div("card-head", p(s.hostsState === "reading" ? "キーボードから読んでいます" : s.hostsState === "failed" ? `今は読めません。${list ? "前回の状況です。" : ""}キーボードをスマホにつないでください。` : s.hostsState === "missing" ? "このキーボードのFWは、ペアリングの状況を答えられません。" : "今の状況です。", "note"), s.hostsState !== "reading" && btn("読み直す", () => void loadHosts(), "ghost")),
@@ -1197,7 +1206,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     ];
   },
   live: () => [
-    back({ at: "home" }, "ウィジェットの残量"),
+    back({ at: "settings" }, "ウィジェットの残量"),
     div("card", div("list", [0, 5, 10, 15, 30, 60].map((n) => {
       const on = n === (info.live ? 0 : info.minutes);
       return btn([el("span", { className: "names" }, widgetTime(n)), on ? chip("使用中", "ok") : el("span", null, "")], () => { info.live = n === 0; if (n) info.minutes = n; AeroguApp.setWidgetTime(n); draw(); }, "row", { "aria-pressed": on });
@@ -1208,19 +1217,19 @@ const views: Record<Screen["at"], () => Child[]> = {
     p("アプリのホームは、どちらでも開いている間は自動で更新します。", "note"),
   ],
   theme: () => [
-    back({ at: "home" }, "画面の明るさ"),
+    back({ at: "settings" }, "画面の明るさ"),
     p("アプリとウィジェットの両方に効きます。", "note"),
     div("card", div("list", THEMES.map(([t, name]) => btn([el("span", { className: "names" }, name), t === info.theme ? chip("使用中", "ok") : el("span", null, "")], () => { info.theme = t; AeroguApp.setTheme(t); draw(); }, "row", { "aria-pressed": t === info.theme })))),
   ],
   widget: () => [
-    back({ at: "home" }, "ウィジェットを追加"),
+    back({ at: "settings" }, "ウィジェットを追加"),
     p("大きいほど、できることが増えます。置いたあとに大きさを変えると、中身も切り替わります。どの大きさも、残量を押すと更新します。", "note"),
     div("card", label("SIZES"), div("list", WIDGETS.map(([size, text]) => btn([el("strong", { className: "size" }, size.replace("x", "×")), el("span", { className: "names" }, text)], () => AeroguApp.addWidget(size), "row")))),
   ],
   file() {
     const files = s.files;
     return [
-      back({ at: "home" }, "手元のFWファイル"),
+      back({ at: "settings" }, "手元のFWファイル"),
       p("作者から渡された .uf2 など、手元のファイルを書き込みます。左右の2つをまとめて選ぶと、1つずつ順番に案内します。中身を調べて、左右とボードが合わないものは止めます。", "note"),
       s.error && p(s.error, "notice bad"),
       files && div("card", label("FILE"), ...files.map((f, i) => div("", el("h2", null, `${files.length > 1 ? `${i + 1}. ` : ""}${f.name}`), div("list",

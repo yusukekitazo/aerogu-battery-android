@@ -114,8 +114,9 @@ main > * { flex: none; }
 ol { margin: 0; padding-left: 20px; } ol li { padding: 3px 0; }
 .stack { display: flex; flex-direction: column; gap: 10px; }
 
-nav { flex: none; display: flex; justify-content: center; background: var(--panel); border-top: 1px solid var(--line); padding: 4px 12px; }
-nav button { flex: 1; max-width: 150px; min-height: 54px; border: 0; background: none; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: var(--muted); }
+nav { flex: none; display: flex; justify-content: center; background: var(--panel); border-top: 1px solid var(--line); padding: 4px 6px; }
+nav button { flex: 1; max-width: 150px; min-height: 54px; border: 0; background: none; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; white-space: nowrap; color: var(--muted); }
+@media (max-width: 380px) { nav button { font-size: 10px; letter-spacing: -.03em; } }
 nav button[aria-current] { color: var(--text); font-weight: 700; }
 @media (min-width: 560px) { main { padding: 32px 24px 48px; gap: 20px; } .card { padding: 22px 28px; } .half { padding: 14px 16px; } }
 .halves.one { grid-template-columns: 1fr; }

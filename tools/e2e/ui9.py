@@ -3,7 +3,7 @@ from ui import *
 def W(a,t,ms=45000): a.pg.get_by_text(t,exact=False).first.wait_for(timeout=ms)
 def check(name,ok,more=''): print('ok  ' if ok else 'FAIL',name,more)
 def pick(a,files):
-    a.tap('手元のFWファイルを書き込む'); a.pick=files; a.tap('ファイルを選ぶ'); a.pg.wait_for_timeout(500)
+    a.tap('設定'); a.tap('手元のFWファイルを書き込む'); a.pick=files; a.tap('ファイルを選ぶ'); a.pg.wait_for_timeout(500)
 wr=lambda a: json.loads(a.pg.evaluate('JSON.stringify(usb.written)'))
 with sync_playwright() as pw:
     a=App(pw); pick(a,'aerogu34_left.uf2,aerogu34_right.uf2'); t=a.text(); check('two files, right first',t.index('1. aerogu34_right')<t.index('2. aerogu34_left')); a.shot('w_two'); a.tap('2つを順番に書き込む'); W(a,'右手を書き込みモード'); a.pg.evaluate("usb.comeback=1;usb.plug('RRR')"); W(a,'左手を書き込みモード',20000); a.pg.evaluate("usb.plug('LLL')"); W(a,'完了',30000); check('written one after the other',[x[0] for x in wr(a)]==['RRR','LLL'],wr(a)); check('restart seen','動き出したのを確認' in a.text()); a.shot('w_done'); a.b.close()
