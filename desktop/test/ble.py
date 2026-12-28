@@ -22,11 +22,13 @@ def wait(want, seconds=8):
 bad = 0
 def check(name, ok, *more):
     global bad; bad += not ok; print("ok  " if ok else "NG  ", name, *([] if ok else more))
-levels = lambda m: m.get("event") == "battery" and [(r["description"], r["percent"]) for r in m["readings"]]
+# In any order: the description tells the halves apart.
+order = lambda m: sorted(m["readings"], key=lambda r: r["description"] or "")
+levels = lambda m: m.get("event") == "battery" and [(r["description"], r["percent"]) for r in order(m)]
 try:
     do(id=1, do="list"); m = wait(lambda m: m.get("id") == 1); check("lists the connected keyboard", m["on"] and [d["name"] for d in m["devices"]] == ["Aerogu34"], m)
     d = m["devices"][0]["id"]
-    do(do="follow", device=d); m = wait(levels); check("reads both halves at once", levels(m) == [(None, 83), ("Peripheral 0", 84)], m); check("knows which half has a description", [r["described"] for r in m["readings"]] == [False, True])
+    do(do="follow", device=d); m = wait(levels); check("reads both halves at once", levels(m) == [(None, 83), ("Peripheral 0", 84)], m); check("knows which half has a description", [r["described"] for r in order(m)] == [False, True])
     time.sleep(.5); kb.stdin.write("battery 1 71\n"); m = wait(levels); check("hears a new value", levels(m) == [(None, 83), ("Peripheral 0", 71)], m)
     kb.stdin.write("battery 0 255\nbattery 0 60\n"); m = wait(levels); check("ignores an impossible value", levels(m)[0] == (None, 60), m)
     do(do="open", device=d); wait(lambda m: m.get("event") == "open"); check("opens Studio while following", True)

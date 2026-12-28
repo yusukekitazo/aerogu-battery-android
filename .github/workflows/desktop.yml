@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, name: mac }
+          - { os: macos-15, name: mac }
           - { os: windows-latest, name: windows }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25

@@ -21,8 +21,10 @@ let window: BrowserWindow | null = null, tray: Tray | null = null, bridge: Bridg
 let leaving = false, awake = -1;
 
 const ground = () => (nativeTheme.shouldUseDarkColors ? "#181818" : "#f0f0f0");
-const login = () => app.getLoginItemSettings({ args: [HIDDEN] }).openAtLogin;
-const setLogin = (on: boolean) => app.setLoginItemSettings({ openAtLogin: on, args: [HIDDEN] });
+/** Asked once, after the start: the system can take its time to answer. */
+let login = false;
+const readLogin = () => { login = app.getLoginItemSettings({ args: [HIDDEN] }).openAtLogin; show(); };
+const setLogin = (on: boolean) => { app.setLoginItemSettings({ openAtLogin: on, args: [HIDDEN] }); readLogin(); };
 
 function tell(name: string, ...args: unknown[]) {
   if (!window || window.isDestroyed()) return;
@@ -94,7 +96,7 @@ function show() {
     { type: "separator" },
     { label: "開く", click: open },
     { label: "残量を読み直す", click: () => void bridge.read() },
-    { label: mac ? "ログイン時に起動" : "Windowsの起動時に始める", type: "checkbox", checked: login(), click: (item) => setLogin(item.checked) },
+    { label: mac ? "ログイン時に起動" : "Windowsの起動時に始める", type: "checkbox", checked: login, click: (item) => setLogin(item.checked) },
     { type: "separator" },
     { label: "終了", click: () => app.quit() },
   ]));
@@ -107,7 +109,7 @@ function act(name: string, args: unknown[]) {
   switch (name) {
     case "openUrl": if (String(args[0]).startsWith("https://github.com/")) void shell.openExternal(String(args[0])); return;
     case "copy": return clipboard.writeText(String(args[0]));
-    case "setLogin": setLogin(args[0] === true); return show();
+    case "setLogin": return setLogin(args[0] === true);
     case "openBluetooth": void shell.openExternal(mac ? "x-apple.systempreferences:com.apple.BluetoothSettings" : "ms-settings:bluetooth"); return;
     case "askPermission": if (mac) void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth"); return;
     case "keepAwake":
@@ -115,7 +117,7 @@ function act(name: string, args: unknown[]) {
       awake = args[0] === true ? powerSaveBlocker.start("prevent-app-suspension") : -1;
       return;
     case "setToken":
-      try { bridge.do(name, args); } catch { dialog.showErrorBox("aerogu Studio", "アクセスキーを安全に保存できませんでした。"); }
+      void bridge.setToken(String(args[0])).catch(() => dialog.showErrorBox("aerogu Studio", "アクセスキーを安全に保存できませんでした。次に開いたとき、もう一度入れてください。"));
       return;
   }
   bridge.do(name, args);
@@ -135,13 +137,13 @@ function start() {
     system: mac ? "Mac" : windows ? "Windows" : (pretend.AEROGU_TEST_SYSTEM as "Mac") ?? "Linux", tell, changed: show,
     dark: () => nativeTheme.shouldUseDarkColors,
     pickFiles: async () => (await dialog.showOpenDialog(window!, { title: "FWのファイル（.uf2）を選ぶ", properties: ["openFile", "multiSelections"], filters: [{ name: "UF2", extensions: ["uf2"] }] })).filePaths,
-    encrypt: (text) => { if (!safeStorage.isEncryptionAvailable()) throw new Error("no safe storage"); return safeStorage.encryptString(text).toString("base64"); },
-    decrypt: (text) => safeStorage.decryptString(Buffer.from(text, "base64")),
+    encrypt: async (text) => (await safeStorage.encryptStringAsync(text)).toString("base64"),
+    decrypt: async (text) => (await safeStorage.decryptStringAsync(Buffer.from(text, "base64"))).result,
   }, join(app.getPath("userData"), "firmware"),
   new UsbLink(ports ? async () => (existsSync(ports) ? JSON.parse(readFileSync(ports, "utf8")) : []) : undefined),
   helper, pretend.AEROGU_TEST_API, pretend.AEROGU_TEST_DRIVES ? () => JSON.parse(pretend.AEROGU_TEST_DRIVES!) : undefined);
 
-  ipcMain.on("info", (e) => { e.returnValue = own(e) ? bridge.info(login()) : "{}"; });
+  ipcMain.on("info", (e) => { e.returnValue = own(e) ? bridge.info(login) : "{}"; });
   ipcMain.on("do", (e, name: string, args: unknown[]) => { if (own(e)) act(name, args); });
   ipcMain.on("call", (e, id: number, kind: string, argument: string) => {
     if (own(e)) bridge.call(kind, JSON.parse(argument)).then((r) => tell("__aeroguApp", id, r), () => tell("__aeroguApp", id, { error: "予期しないエラーです" }));
@@ -156,6 +158,7 @@ function start() {
   nativeTheme.on("updated", () => { window?.setBackgroundColor(ground()); tell("__aeroguTheme", nativeTheme.shouldUseDarkColors); show(); });
   setInterval(() => { if (window?.isVisible()) void bridge.look(); }, 5000);
   void bridge.look();
+  setTimeout(readLogin, 3000);
   if (process.argv.includes(HIDDEN) || (mac && app.getLoginItemSettings().wasOpenedAtLogin)) { if (mac) app.dock?.hide(); } else open();
 }
 

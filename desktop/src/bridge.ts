@@ -16,8 +16,9 @@ export interface Shell {
   tell(name: string, ...args: unknown[]): void;
   dark(): boolean;
   pickFiles(): Promise<string[]>;
-  encrypt(text: string): string;
-  decrypt(text: string): string;
+  encrypt(text: string): Promise<string>;
+  /** Can take long: the system may ask the user first. */
+  decrypt(text: string): Promise<string>;
   /** New battery values, or another keyboard. */
   changed(): void;
 }
@@ -31,7 +32,8 @@ export class Bridge {
   private watching = false;
   private lastError: string | null | undefined;
   private reading: (() => void)[] = [];
-  private token: string | null = null;
+  /** Null: the system does not hand it out. */
+  private token: Promise<string | null> = Promise.resolve(null);
   /** One thing at a time, in the order asked, as on Android. */
   private queue: Promise<unknown> = Promise.resolve();
   /** When the last whole reading arrived. */
@@ -56,7 +58,8 @@ export class Bridge {
     });
     this.drive = new Drive((text) => shell.tell("__aeroguProgress", text), roots);
     this.ble.follow(this.address);
-    try { const kept = store.get("token"); this.token = kept ? shell.decrypt(kept) : null; } catch { /* asked for again */ }
+    const kept = store.get("token");
+    if (kept) this.token = shell.decrypt(kept).catch(() => null);
   }
 
   get slots(): Slot[] { return this.store.get("slots") ?? []; }
@@ -77,7 +80,7 @@ export class Bridge {
     if (address && !devices.some((d) => d.address === address)) devices.push({ address, name });
     return JSON.stringify({
       system: this.shell.system, login, open: null, theme: s.get("theme") ?? "auto", live: true, minutes: 0, dark: this.shell.dark(),
-      permission: true, bluetooth: this.found.on, devices, address, name, hasToken: this.token !== null, slots: this.battery().slots,
+      permission: true, bluetooth: this.found.on, devices, address, name, hasToken: this.store.get("token") !== undefined, slots: this.battery().slots,
       target: s.load("target"), job: s.load("job"), project: s.load("project"), versions: s.load("versions"), hosts: s.load("hosts"),
     });
   }
@@ -101,15 +104,17 @@ export class Bridge {
       case "save": return this.store.save(text(0), text(1), text(2));
       case "setTheme": if (["auto", "light", "dark"].includes(text(0))) this.store.set({ theme: text(0) as Theme }); return;
       case "watch": this.watching = args[0] === true; return;
-      case "setToken":
-        this.store.set({ token: this.shell.encrypt(text(0)) });
-        this.token = text(0);
-        return;
       case "stopDrive": return this.drive.stop();
       case "bleOpen": return this.ble.open(this.address);
       case "bleWrite": return this.ble.write(text(0));
       case "bleClose": return this.ble.close();
     }
+  }
+
+  /** Usable at once; kept once the system has encrypted it. */
+  async setToken(token: string) {
+    this.token = Promise.resolve(token);
+    this.store.set({ token: await this.shell.encrypt(token) });
   }
 
   call(kind: string, argument: any): Promise<object> {
@@ -139,12 +144,14 @@ export class Bridge {
   }
 
   private async perform(kind: string, a: any): Promise<object> {
-    const github = () => new Github(this.token ?? "", this.api);
+    // The system refused to hand out the key: the same as one that GitHub does not take.
+    if (kind === "github" && (await this.token) === null) return { status: 401, body: "" };
+    const github = async () => new Github((await this.token) ?? "", this.api);
     const said = (e: unknown, other: string) => (e instanceof Problem ? e.message : other);
     switch (kind) {
-      case "github": return github().request(a.method, a.path, a.body ?? null);
+      case "github": return (await github()).request(a.method, a.path, a.body ?? null);
       case "download":
-        try { return { files: await github().download(a.repo, a.artifact, a.digest ?? null, this.firmware) }; }
+        try { return { files: await (await github()).download(a.repo, a.artifact, a.digest ?? null, this.firmware) }; }
         catch (e) { return { files: [], error: said(e, "ダウンロードできません") }; }
       case "image":
         try {

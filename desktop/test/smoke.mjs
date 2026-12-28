@@ -38,6 +38,8 @@ const ask = (page, kind) => page.evaluate((k) => new Promise((ok) => {
   window.__aeroguApp = (id, r) => { if (id === 9999) { window.__aeroguApp = before; ok(r); } else before(id, r); };
   window.AeroguApp.call(9999, k, "{}"); setTimeout(() => ok("no answer"), 15_000);
 }), kind);
+/** The stored key can be read back: GitHub itself answers, not the app for want of a key. */
+const opened = async (page) => (await page.evaluate(() => new Promise((ok) => { const b = window.__aeroguApp; window.__aeroguApp = (id, r) => (id === 9997 ? ok(r) : b(id, r)); window.AeroguApp.call(9997, "github", JSON.stringify({ method: "GET", path: "/user", body: null })); setTimeout(() => ok({}), 20_000); }))).body?.includes("message");
 const info = (page) => page.evaluate(() => JSON.parse(window.AeroguApp.info()));
 
 let { browser, page } = await start();
@@ -48,10 +50,9 @@ check("knows the system", first.system === (mac ? "Mac" : "Windows"), JSON.strin
 const before = pids(); await sleep(6000);
 check("the Bluetooth helper runs and stays up", before && before === pids(), `${before} / ${pids()}`);
 const usb = await ask(page, "usbList"); check("the serial ports can be listed", Array.isArray(usb.devices), JSON.stringify(usb));
-const online = await page.evaluate(() => new Promise((ok) => { const b = window.__aeroguApp; window.__aeroguApp = (id, r) => (id === 9998 ? ok(r) : b(id, r)); window.AeroguApp.call(9998, "github", JSON.stringify({ method: "GET", path: "/zen", body: null })); }));
-check("GitHub answers", online.status > 0, JSON.stringify(online));
 // Windows writes the key that protects it up to ten seconds later; being killed before that loses it.
 await page.evaluate(() => window.AeroguApp.setToken("github_pat_smoke_test_not_a_real_key")); await sleep(mac ? 1500 : 15_000);
+check("the key is used right away, and GitHub answers", await opened(page));
 console.log("Bluetooth on this machine:", first.bluetooth);
 await page.screenshot({ path: `test/out/smoke-${process.platform}.png` });
 await browser.close(); await quit();
@@ -60,7 +61,7 @@ check("quitting ends the helper too", !pids(), pids());
 for (let round = 1; round <= Number(process.env.ROUNDS ?? 4); round++) {
   const begun = Date.now();
   ({ browser, page } = await start());
-  check(`start ${round}: the access key is still there (${((Date.now() - begun) / 1000).toFixed(1)} s)`, (await info(page)).hasToken);
+  check(`start ${round}: the access key is still there (${((Date.now() - begun) / 1000).toFixed(1)} s)`, (await info(page)).hasToken && await opened(page));
   await browser.close(); await quit();
 }
 process.exit(bad ? 1 : 0);
