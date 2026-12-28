@@ -12,6 +12,7 @@ ZMKの部品。接続先（USB、BT_SEL 0〜4）ごとに、CtrlとCommand(GUI)�
 
 &aerogu_host {
     command = <2 2 2 2 2 2>; /* USB、BT_SEL 0〜4。0=そのまま 1=入れ替え 2=Mac、iPhone、iPadのときだけ */
-    jis = <0 0 0 0 0 0>;     /* 1=接続先がJIS配列として読む */
+    jis = <2 2 2 2 2 2>;     /* 0=US 1=接続先がJIS配列として読む 2=OSで決める */
+    os-jis = <0 1 0>;        /* Windows、Mac・iPhone・iPad、Android・Linux。1=JIS */
 };
 ```

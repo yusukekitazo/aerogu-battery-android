@@ -10,7 +10,13 @@ properties:
   jis:
     type: array
     required: true
-    description: 1 = the host reads the keyboard as JIS, so symbols are converted. 0 = US.
+    description: 1 = the host reads the keyboard as JIS, so symbols are converted. 0 = US. 2 = as os-jis says.
+  os-jis:
+    type: array
+    required: true
+    description: |
+      For jis = 2. Three values, 1 = JIS: Windows; Mac, iPhone and iPad; Android and Linux.
+      A host that is not recognised counts as US.
   swap:
     type: phandle
     required: true
