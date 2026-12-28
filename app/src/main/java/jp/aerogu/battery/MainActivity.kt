@@ -279,6 +279,7 @@ class MainActivity : Activity() {
             .put("job", parsed(store.load("work")))
             .put("project", parsed(store.load("project")))
             .put("versions", parsed(store.load("versions")))
+            .put("hosts", parsed(store.load("hosts")))
             .toString()
 
         @JavascriptInterface
@@ -317,7 +318,7 @@ class MainActivity : Activity() {
         /** Work is kept per keyboard; "null" clears it. */
         @JavascriptInterface
         fun save(address: String, key: String, json: String) {
-            val name = mapOf("target" to "target", "job" to "work", "project" to "project", "versions" to "versions", "widget" to "widget")[key]
+            val name = mapOf("target" to "target", "job" to "work", "project" to "project", "versions" to "versions", "widget" to "widget", "hosts" to "hosts")[key]
                 ?: return
             store.save(address, name, json.takeIf { it != "null" })
             if (key == "widget") main.post { BatteryWidget.render(this@MainActivity) }

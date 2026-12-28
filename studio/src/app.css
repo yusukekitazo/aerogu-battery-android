@@ -117,3 +117,7 @@ nav button { flex: 1; max-width: 150px; min-height: 54px; border: 0; background:
 nav button[aria-current] { color: var(--text); font-weight: 700; }
 @media (min-width: 560px) { main { padding: 32px 24px 48px; gap: 20px; } .card { padding: 22px 28px; } .half { padding: 14px 16px; } }
 .halves.one { grid-template-columns: 1fr; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; } .chips:empty { display: none; }
+.card.now { border-color: var(--ok); }
+.field-name { font-size: 13px; font-weight: 500; }
+.rule { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .rule .seg { flex: 0 0 150px; }

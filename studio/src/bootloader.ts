@@ -11,7 +11,10 @@ const request = (id: number, custom: number[]) =>
 type Call = (payload: number[], timeoutMs?: number) => Promise<Uint8Array | null>;
 
 /** Calls to one custom module: each gives the module's answer, or null without one. Undefined when the module is missing. */
-async function custom(transport: ByteTransport, module: string, timeoutMs: number): Promise<Call | undefined> {
+const custom = async (transport: ByteTransport, module: string, timeoutMs: number) => (await modules(transport, timeoutMs))(module);
+
+/** The same for several modules over one connection. */
+async function modules(transport: ByteTransport, timeoutMs: number): Promise<(module: string) => Call | undefined> {
   const subsystems = new Map<number, string>();
   const reader = transport.readable.getReader();
   const writer = transport.writable.getWriter();
@@ -40,11 +43,11 @@ async function custom(transport: ByteTransport, module: string, timeoutMs: numbe
     return true;
   };
   await writer.write(request(1, bytesField(1, [])));
-  if (!(await until(() => subsystems.size > 0, timeoutMs))) return undefined;
-  const index = [...subsystems].find(([, name]) => name === module)?.[0];
-  if (index === undefined) return undefined;
+  await until(() => subsystems.size > 0, timeoutMs);
   let id = 1;
-  return async (payload, ms = timeoutMs) => {
+  return (module) => {
+  const index = [...subsystems].find(([, name]) => name === module)?.[0];
+  return index === undefined ? undefined : async (payload, ms = timeoutMs) => {
     const own = ++id;
     await writer.write(request(own, bytesField(2, [...varintField(1, index), ...bytesField(2, payload)])));
     await until(() => answers.has(own), ms);
@@ -52,6 +55,7 @@ async function custom(transport: ByteTransport, module: string, timeoutMs: numbe
     let m = answers.get(own);
     for (const no of [100, 2, 2]) m = m && fields(m).find((f) => f.no === no)?.bytes;
     return m ?? null;
+  };
   };
 }
 
@@ -88,22 +92,29 @@ export async function readPairings(transport: ByteTransport, timeoutMs = 8000): 
   };
 }
 
-/** What the keyboard takes the other side for. The order is that of the settings: USB, then BT_SEL 0 to 4. */
-export interface Host { os: string; paired: boolean; active: boolean }
+/** One connection of the keyboard. In the order of the settings: USB, then BT_SEL 0 to 4. */
+export interface Host { os: string; paired: boolean; connected: boolean; active: boolean; address: string; name: string }
 const OS = ["", "", "Windows", "Mac", "Linux", "iPhone・iPad", "Android"];
 
-/** Null when the firmware cannot tell. Reads only. */
-export async function readHostOs(transport: ByteTransport, timeoutMs = 8000): Promise<Host[] | null> {
-  const reply = await (await custom(transport, "cormoran__os_detection", timeoutMs))?.(bytesField(1, []));
-  const state = reply && fields(reply).find((f) => f.no === 2)?.bytes;
-  if (!state) return null;
-  const all = fields(state), num = (m: Uint8Array | undefined, no: number) => (m ? fields(m).find((f) => f.no === no)?.value ?? 0 : 0);
-  const usb = all.find((f) => f.no === 1)?.bytes, active = all.find((f) => f.no === 3)?.value ?? 0;
-  const profiles = all.filter((f) => f.no === 2).map((f) => f.bytes!);
+/** Null when the firmware can tell nothing. Reads only. */
+export async function readHosts(transport: ByteTransport, timeoutMs = 8000): Promise<Host[] | null> {
+  const module = await modules(transport, timeoutMs), get = bytesField(1, []);
+  const part = (m: Uint8Array | null | undefined, no: number) => m && fields(m).find((f) => f.no === no)?.bytes;
+  const slots = part(await module("cormoran_ble")?.(get), 2);
+  const state = part(await module("cormoran__os_detection")?.(get), 2);
+  if (!slots && !state) return null;
+  const num = (m: Uint8Array | null | undefined, no: number) => (m ? fields(m).find((f) => f.no === no)?.value ?? 0 : 0);
+  const text = (m: Uint8Array | undefined, no: number) => new TextDecoder().decode(m && fields(m).find((f) => f.no === no)?.bytes);
+  const list = (m: Uint8Array | null | undefined, no: number) => (m ? fields(m).filter((f) => f.no === no).map((f) => f.bytes!) : []);
+  const usb = part(state, 1);
   return Array.from({ length: 6 }, (_, i) => {
-    if (!i) return { os: OS[num(usb, 2)] ?? "", paired: !!num(usb, 1), active: false };
-    const m = profiles.find((b) => num(b, 1) === i - 1);
-    return { os: OS[num(m, 6) || num(m, 4)] ?? "", paired: !!num(m, 2), active: active === i - 1 };
+    if (!i) return { os: num(usb, 1) ? OS[num(usb, 2)] ?? "" : "", paired: false, connected: !!num(usb, 1), active: false, address: "", name: "" };
+    const slot = list(slots, 1).find((b) => num(b, 1) === i - 1), seen = list(state, 2).find((b) => num(b, 1) === i - 1);
+    const paired = slot ? !num(slot, 5) : !!num(seen, 2);
+    return {
+      os: paired ? OS[num(seen, 6) || num(seen, 4)] ?? "" : "", paired, connected: paired && !!(num(slot, 4) || num(seen, 3)),
+      active: slot ? !!num(slot, 6) : !!state && num(state, 3) === i - 1, address: paired ? text(slot, 3) : "", name: text(slot, 2),
+    };
   });
 }
 

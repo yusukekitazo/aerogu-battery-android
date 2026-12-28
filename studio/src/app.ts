@@ -1,8 +1,8 @@
 // The app's screens. State lives in `s`; every change redraws the screen.
 import { connectNative } from "./ble";
-import { builtFrom, commitOf, enterBootloader, readBuild, readHostOs, readPairings, type Pairing } from "./bootloader";
+import { builtFrom, commitOf, enterBootloader, readBuild, readHosts, readPairings, type Pairing } from "./bootloader";
 import type { Host } from "./bootloader";
-import { hostName, type Command, type Hosts } from "./hosts";
+import { SYSTEMS, outcome, type Command, type Hosts, type Layout } from "./hosts";
 import { FirmwareError, roleOf, serialDfu, uf2ToImage, type FirmwareImage } from "./firmware";
 import {
   centralFile, commitFiles, commitMessage, firmwareArtifact, FlowError, goodRuns, listKeymaps, listRepos, loadProject,
@@ -18,7 +18,7 @@ import { cap, describe, groups, holdChoices, MODS, readKey, writeKey } from "./p
 interface NativeApp {
   info(): string;
   select(address: string, name: string): void;
-  save(address: string, key: "target" | "job" | "project" | "versions" | "widget", json: string): void;
+  save(address: string, key: "target" | "job" | "project" | "versions" | "widget" | "hosts", json: string): void;
   setTheme(theme: Theme): void;
   /** While on, every new battery value arrives in __aeroguBattery. */
   watch(on: boolean): void;
@@ -55,9 +55,12 @@ interface Info {
   permission: boolean; bluetooth: boolean; devices: { address: string; name: string }[]; address: string | null; name: string;
   hasToken: boolean; slots: Slot[]; target: Target | null; job: Job | null; project: Saved | null;
   versions: Partial<Record<Side, Version>> | null;
+  /** The connections as last read, and the user's own names for them by address. */
+  hosts: { list?: Host[]; names?: Record<string, string> } | null;
 }
 type Screen =
   | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" | "hosts" }
+  | { at: "hostname"; index: number }
   | { at: "update"; build: Build; halves: Halves; clean: boolean }
   | { at: "combo"; id: string | null; positions: number[]; binding: string | null }
   | { at: "macro"; label: string | null; name: string; steps: string[]; pick: number | null }
@@ -81,8 +84,7 @@ const s = {
   mismatches: null as Mismatch[] | null,
   repos: null as Repo[] | null, paths: null as { repo: Repo; paths: string[] } | null,
   runs: null as Build[] | null, versionRead: false, watching: false,
-  /** What the keyboard says about its connections; undefined until asked. */
-  hostOs: undefined as Host[] | null | undefined,
+  hostsState: "" as "" | "reading" | "failed" | "missing",
   /** What the keyboard said about its firmware, until it is matched with a build. */
   running: null as { version: string; time: string } | null,
   pairings: null as Pairing[] | null,
@@ -127,7 +129,7 @@ const NAV: [Screen["at"], string, string][] = [
   ["combos", "コンボ", '<rect x="3" y="5" width="7" height="7" rx="2"/><rect x="14" y="5" width="7" height="7" rx="2"/><path d="M6.500 16v1.500a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V16"/>'],
   ["ball", "ボール", '<circle cx="12" cy="12" r="8"/><circle cx="9.500" cy="9.500" r="1.500"/>'],
 ];
-const PARENT: Partial<Record<Screen["at"], Screen["at"]>> = { combo: "combos", macro: "combos", gesture: "ball" };
+const PARENT: Partial<Record<Screen["at"], Screen["at"]>> = { combo: "combos", macro: "combos", gesture: "ball", hostname: "hosts", pairings: "hosts" };
 const hasBall = () => !!project && (project.get("cpi") !== undefined || project.gestures().length > 0);
 
 let lastAt = "", awake = false;
@@ -302,7 +304,7 @@ async function entered() {
   if (s.screen.at === "keys") { unwatch(); void startLive(); } else stopLive();
   if (s.screen.at === "home") void readBattery();
   if (s.screen.at === "pairings") void loadPairings();
-  if (s.screen.at === "hosts") void loadHostOs();
+  if (s.screen.at === "hosts") void loadHosts();
   if (s.screen.at === "history" && info.target) {
     s.error = "";
     try { await loadBuilds(); } catch (e) { s.error = message(e); }
@@ -377,16 +379,75 @@ async function loadBuilds() {
   settleVersion();
 }
 
-async function loadHostOs() {
-  if (s.hostOs || !info.permission || s.progress) return;
-  const mine = info;
+async function loadHosts() {
+  if (!info.permission || s.progress || s.hostsState === "reading") return;
+  const mine = info, here = () => info === mine && s.screen.at === "hosts";
+  s.hostsState = "reading"; draw();
+  let link: AbortController | null = null;
   try {
     const transport = await connectNative();
-    if (info !== mine || s.screen.at !== "hosts") return transport.abortController.abort();
-    quiet = transport.abortController;
-    try { s.hostOs = await readHostOs(transport); } finally { quiet?.abort(); quiet = null; }
-  } catch { return; /* not connected: the settings work without it */ }
-  if (info === mine && s.screen.at === "hosts") draw();
+    link = transport.abortController;
+    if (here()) {
+      quiet = link;
+      const list = await readHosts(transport);
+      if (info === mine) { s.hostsState = list ? "" : "missing"; if (list) saveHosts({ list }); }
+    }
+  } catch { if (info === mine) s.hostsState = "failed"; }
+  link?.abort();
+  if (quiet === link) quiet = null;
+  if (info === mine && s.hostsState === "reading") s.hostsState = "";
+  if (here()) draw();
+}
+
+const saveHosts = (part: Partial<NonNullable<Info["hosts"]>>) => { info.hosts = { ...info.hosts, ...part }; AeroguApp.save(info.address!, "hosts", JSON.stringify(info.hosts)); };
+/** Names belong to the device, not to the number it happens to have. */
+const hostKey = (i: number) => info.hosts?.list?.[i].address || `#${i}`;
+const hostNick = (i: number) => info.hosts?.names?.[hostKey(i)] ?? "";
+function hostTitle(i: number): string {
+  if (!i) return "USBケーブル";
+  const list = info.hosts?.list, host = list?.[i];
+  if (hostNick(i)) return hostNick(i);
+  if (host?.name) return host.name;
+  // This phone is connected by itself, or it is the only Android among the connected.
+  const on = list?.map((h, n) => ({ ...h, n })).filter((h) => h.n && h.connected) ?? [], android = on.filter((h) => h.os === "Android");
+  if ((on.length === 1 ? on[0] : android.length === 1 ? android[0] : null)?.n === i) return "このスマホ";
+  return host?.os ? `${host.os}の機器` : `${i}番の機器`;
+}
+function outcomeText(i: number, os: string): string {
+  const o = outcome(project!.hosts(), i, os);
+  return `${o.jis ? "JIS" : "US"}${o.swap ? "、CtrlとCommandを入れ替え" : ""}`;
+}
+
+/** The letter on the key in the first layer, whatever else it does when held. */
+function keyLetter(position: number): string {
+  const last = project!.layers()[0].bindings[position].split(" ").slice(1).at(-1);
+  return last && !/^\d+$/.test(last) ? describe(`&kp ${last}`, layerNames()) : place(position);
+}
+/** How to get to a layer from the first one: "SPACEとBACKSPACE". */
+function layerKeys(layer: number): string {
+  const combo = project!.combos().find((c) => c.binding === `&mo ${layer}`);
+  if (combo) return combo.positions.map(keyLetter).join("と");
+  const at = project!.layers()[0].bindings.findIndex((b) => b === `&mo ${layer}` || b.startsWith(`&lt ${layer} `));
+  return at < 0 ? "" : keyLetter(at);
+}
+/** The keys that choose a Bluetooth profile, from the keymap. */
+function switchKey(profile: number): string {
+  for (const [n, l] of (project?.layers() ?? []).entries()) {
+    const at = l.bindings.lastIndexOf(`&bt BT_SEL ${profile}`);
+    if (at < 0) continue;
+    const hold = n ? layerKeys(n) : "";
+    return n && !hold ? `${l.name}層の「${keyLetter(at)}」` : `${hold ? `${hold}を押したまま` : ""}「${keyLetter(at)}」`;
+  }
+  return "";
+}
+/** The keys next to them that remove pairings. */
+function clearKeys(): string {
+  for (const l of project?.layers() ?? []) {
+    const find = (b: string) => l.bindings.flatMap((x, i) => (x === b ? [`「${keyLetter(i)}」`] : []));
+    const one = find("&bt BT_CLR"), all = find("&bt BT_CLR_ALL");
+    if ((one.length || all.length) && l.bindings.some((b) => b.startsWith("&bt BT_SEL"))) return `同じ操作の${[one.length && `${one.join("")}は今の番号のペアリング`, all.length && `${all.join("")}は全部のペアリング`].filter(Boolean).join("、")}を消すので、押さないでください。`;
+  }
+  return "";
 }
 
 let quiet: AbortController | null = null;
@@ -483,9 +544,11 @@ function picture(ids: number[], pct: number, low = false) {
   return div("case", board(ids.map((i) => keys[i]), "gauge", (n) => div(lit.has(ids[n]) ? (low ? "low" : "lit") : ""), 3));
 }
 
-function hostsShort() {
-  const h = project!.hosts();
-  return [h.command.some(Boolean) && "Mac", h.jis.some(Boolean) && "JIS"].filter(Boolean).join("・") || "なし";
+/** The paired devices on the home screen, as last read. */
+function hostRows(): Child[] {
+  const open = () => go({ at: "hosts" }), h = project && !project.hostsProblem() ? project.hosts() : null;
+  const rows = (info.hosts?.list ?? []).flatMap((x, i) => (i && x.paired ? [btn([el("span", { className: "names" }, hostTitle(i)), el("span", null, h ? `${i}番・${outcome(h, i, x.os).jis ? "JIS" : "US"}` : `${i}番`)], open, "row")] : []));
+  return [...rows, row(rows.length ? "ペアリングと配列を設定" : "ペアリングの状況と配列", "", open)];
 }
 
 const row = (name: string, value: string, onclick: () => void) => btn([el("span", { className: "names" }, name), el("span", null, value)], onclick, "row");
@@ -509,6 +572,7 @@ const views: Record<Screen["at"], () => Child[]> = {
         div("card-head", el("h2", null, info.name, status), btn("切り替え", () => go({ at: "devices" }), "ghost")),
         label("BATTERY"), batteryView(),
         !!clock && p(fresh ? `${clock} に更新${s.watching ? "・自動で更新中" : ""}` : `${clock} に読んだ値です`, "note")),
+      div("card", label("PAIRING"), div("list", ...hostRows())),
       !info.hasToken && div("card", label("SETUP"), p("キーや設定を変えるには、最初に1回だけGitHubとつなぎます。"), btn("GitHubとつなぐ", () => go({ at: "token" }), "wide primary")),
       s.repos && div("card", label("REPOSITORY"), el("h2", null, `${info.name} のリポジトリを選ぶ`), div("list", s.repos.map((r) => row(r.full_name, "", () => void (async () => { s.loading = "読み込み中"; draw(); try { if (await useRepo(r)) { s.loading = ""; await reload(); } } catch (e) { s.error = message(e); s.loading = ""; draw(); } })())))),
       s.paths && div("card", label("KEYMAP"), el("h2", null, "キーマップのファイルを選ぶ"), div("list", s.paths.paths.map((path) => row(path, "", () => { setTarget({ repo: s.paths!.repo.full_name, branch: s.paths!.repo.default_branch, path }); void reload(); })))),
@@ -519,12 +583,10 @@ const views: Record<Screen["at"], () => Child[]> = {
       div("card", label("SETTINGS"), div("list",
         !!s.mismatches?.length && row("本体に残った設定", `${s.mismatches.length}か所`, () => go({ at: "stored" })),
         sleepMinutes !== undefined && row("スリープ", sleepMinutes ? `${sleepMinutes}分` : "なし", () => go({ at: "sleep" })),
-        !!project && row("接続先ごとの設定", hostsShort(), () => go({ at: "hosts" })),
         info.target && row("前のFWに戻す", "", () => go({ at: "history" })),
         row("手元のFWファイルを書き込む", ".uf2", () => go({ at: "file" })),
         info.target && row("GitHubから読み込み直す", info.target.repo.split("/")[1], () => void reload()),
         info.hasToken && row("アクセスキー", "登録済み", () => go({ at: "token" })),
-        info.permission && row("ペアリングをすべて消す", "", () => go({ at: "pairings" })),
         row("画面の明るさ", THEMES.find(([t]) => t === info.theme)![1], () => go({ at: "theme" })),
         row("ウィジェットの残量", info.live ? "リアルタイム" : "15分ごと", () => go({ at: "live" })),
         row("ウィジェットを追加", "", () => go({ at: "widget" })))),
@@ -536,7 +598,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     !!info.devices.length && div("card", label("PAIRED"), div("list", info.devices.map((d) => row(d.name, d.address === info.address ? "使用中" : "", () => {
       AeroguApp.select(d.address, d.name);
       info = JSON.parse(AeroguApp.info()) as Info;
-      Object.assign(s, { mismatches: null, repos: null, paths: null, layer: 0, key: 0, error: "", live: "off", loading: "", reading: false, progress: null, notice: "", runs: null, versionRead: false, running: null, file: null, hostOs: undefined });
+      Object.assign(s, { mismatches: null, repos: null, paths: null, layer: 0, key: 0, error: "", live: "off", loading: "", reading: false, progress: null, notice: "", runs: null, versionRead: false, running: null, file: null, hostsState: "" });
       restore(); go({ at: "home" }); void reload();
     })))),
     p("ペアリング済みの機器が出ます。新しいキーボードは、先にスマホのBluetooth設定でペアリングしてください。", "note"),
@@ -719,7 +781,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     ];
   },
   pairings: () => [
-    back({ at: "home" }, "ペアリングをすべて消す"),
+    back({ at: "hosts" }, "ペアリングをすべて消す"),
     p("キーボードが覚えている相手（スマホ、PCなど）をすべて消します。キーの割り当てや設定、左右のつながりは消えません。", "note"),
     s.error && p(s.error, "notice bad"),
     !s.pairings && !s.error && p("キーボードから読んでいます", "note"),
@@ -731,28 +793,59 @@ const views: Record<Screen["at"], () => Child[]> = {
     !!s.error && btn("もう一度読む", () => go({ at: "pairings" })),
   ],
   hosts() {
-    if (!project) return needProject("接続先ごとの設定");
-    const h = project.hosts(), problem = project.hostsProblem(), auto = project.detectsOs;
-    if (problem) return [back({ at: "home" }, "接続先ごとの設定"), p(`このキーボードでは使えません。${problem}`, "notice")];
+    const h = project?.hosts(), problem = project?.hostsProblem(), auto = !!project?.detectsOs;
     const change = (f: (h: Hosts) => void) => edit(() => { const next = project!.hosts(); f(next); project!.setHosts(next); });
-    const choices: [Command, string][] = [[0, "そのまま"], ...(auto || h.command.includes(2) ? [[2, "自動"] as [Command, string]] : []), [1, "入れ替え"]];
+    const can = !!h && !problem;
+    const list = info.hosts?.list ?? null;
+    const swaps: [Command, string][] = [[0, "そのまま"], ...(auto || h?.command.includes(2) ? [[2, "Macだけ"] as [Command, string]] : []), [1, "入れ替え"]];
+    const layouts: [Layout, string][] = [...(auto || h?.jis.includes(2) ? [[2, "OSに合わせる"] as [Layout, string]] : []), [0, "US"], [1, "JIS"]];
+    const card = (i: number) => {
+      const host = list?.[i], key = i ? switchKey(i - 1) : "";
+      return div(`card ${host?.active && !s.hostsState ? "now" : ""}`,
+        div("card-head", el("h2", null, hostTitle(i)), i > 0 && btn("名前", () => go({ at: "hostname", index: i }), "ghost")),
+        div("chips", host && s.hostsState !== "failed" && (host.active && host.connected ? chip("入力中", "ok") : host.connected ? chip("接続中", "ok") : chip(i ? "未接続" : "つないでいません")), host?.os && chip(host.os)),
+        i > 0 && p(`${i}番${key ? `　切り替え: ${key}` : ""}`, "note"),
+        can && p("配列", "field-name"), can && div("seg", layouts.map(([n, name]) => btn(name, () => change((x) => { x.jis[i] = n; }), "", { "aria-pressed": n === h.jis[i] }))),
+        can && p("CtrlとCommand", "field-name"), can && div("seg", swaps.map(([n, name]) => btn(name, () => change((x) => { x.command[i] = n; }), "", { "aria-pressed": n === h.command[i] }))),
+        can && (h.jis[i] === 2 || h.command[i] === 2) && p(host?.os ? `今の相手（${host.os}）では、${outcomeText(i, host.os)}` : "相手のOSがまだ分からない間は、USで、CtrlとCommandはそのままです。", "note"));
+    };
+    const shown = [1, 2, 3, 4, 5].filter((i) => !list || list[i].paired), free = list ? [1, 2, 3, 4, 5].filter((i) => !list[i].paired) : [];
+    const n = changes().length, danger = clearKeys();
     return [
-      back({ at: "home" }, "接続先ごとの設定"),
+      back({ at: "home" }, "ペアリングと配列"),
       s.error && p(s.error, "notice bad"),
-      div("card", label("ALL"),
-        auto && btn("全部を「Macなら自動で入れ替え」にする", () => change((x) => x.command.fill(2)), "wide"),
-        p(`${auto ? "「自動」は、相手がMac、iPhone、iPadのときだけ、" : "「入れ替え」は、"}CtrlとCommand（GUI）を入れ替えます。キーマップのCtrl+Cが、Command+Cになります。`, "note"),
-        p("「相手の配列」は、つなぐPCやスマホの設定に合わせます。JISにすると、キーマップに書いた記号がそのまま出るように変換します。", "note")),
-      ...h.command.map((c, i) => {
-        const host = s.hostOs?.[i];
-        return div("card", div("half-head", el("h2", null, hostName(i)), host?.os ? chip(host.os, host.active ? "ok" : "") : host && i && !host.paired ? chip("ペアリングなし") : null),
-          p("CtrlとCommand", "note"),
-          div("seg", choices.map(([n, name]) => btn(name, () => change((x) => { x.command[i] = n; }), "", { "aria-pressed": n === c }))),
-          p("相手の配列", "note"),
-          div("seg", ["US", "JIS"].map((name, n) => btn(name, () => change((x) => { x.jis[i] = !!n; }), "", { "aria-pressed": !!n === h.jis[i] }))));
-      }),
-      p("Bluetooth 1〜5は、キーマップの BT_SEL 0〜4 です。FWに反映すると効きます。書き込むのは片手だけです。", "note"),
-      p("入れ替わるのはCtrlとGUIだけです。日本語入力の切り替えなど、Macで操作が違うキーはそのままです。Ctrl+Tabは、MacではCommand+Tab（アプリの切り替え）になります。", "note"),
+      n > 0 && btn(`FWに反映する（${n}か所）`, () => go({ at: "review" }), "wide primary"),
+      div("card-head", p(s.hostsState === "reading" ? "キーボードから読んでいます" : s.hostsState === "failed" ? `今は読めません。${list ? "前回の状況です。" : ""}キーボードをスマホにつないでください。` : s.hostsState === "missing" ? "このキーボードのFWは、ペアリングの状況を答えられません。" : "今の状況です。", "note"), s.hostsState !== "reading" && btn("読み直す", () => void loadHosts(), "ghost")),
+      problem && p(`このキーボードでは、配列とCommandの設定は使えません。${problem}`, "notice"),
+      !project && p("配列を変えるには、先にホームでGitHubとつないでください。", "notice"),
+      ...shown.map(card),
+      card(0),
+      can && auto && div("card", label("BY SYSTEM"), el("h2", null, "OSごとの配列"), p("「OSに合わせる」を選んだ相手に使います。", "note"),
+        ...SYSTEMS.map((name, i) => div("rule", el("span", null, name), div("seg", ["US", "JIS"].map((t, v) => btn(t, () => change((x) => { x.osJis[i] = !!v; }), "", { "aria-pressed": !!v === h.osJis[i] }))))),
+        btn("全部の相手をOSに合わせる", () => change((x) => { x.jis.fill(2); x.command.fill(2); }), "wide"),
+        p("OSの判別は外れることがあります。違うときは、その相手だけUSかJISを選んでください。", "note")),
+      div("card", label("NEW"), el("h2", null, "新しい機器を登録する"),
+        list && !free.length ? p("空きがありません。先に、使っていない番号のペアリングを消してください。")
+          : el("ol", null, [
+            free.length && switchKey(free[0] - 1) ? `キーボードで${switchKey(free[0] - 1)}を押す（空いている${free[0]}番に切り替わる）` : "キーボードで、空いている番号のキーを押す",
+            `つなぎたいPCやスマホのBluetooth設定を開き、「${info.name}」を選ぶ`,
+            "ここに戻って「読み直す」を押す（スマホの番号に戻してから）",
+          ].map((t) => el("li", null, t))),
+        free.length > 0 && p(`空き: ${free.join("、")}番`, "note"),
+        danger && p(danger, "notice")),
+      div("card", div("list", row("ペアリングをすべて消す", "", () => go({ at: "pairings" })))),
+      can && p("配列は、相手の機器がキーボードをUSとJISのどちらとして扱っているかです。JISにすると、キーマップに書いた記号がそのまま出るように変換します。", "note"),
+      can && p("CtrlとCommand（GUI）を入れ替えると、キーマップのCtrl+CがCommand+Cになります。Ctrl+TabはCommand+Tab（アプリの切り替え）になります。", "note"),
+      can && p("FWに反映すると効きます。書き込むのは片手だけです。", "note"),
+    ];
+  },
+  hostname() {
+    const { index } = s.screen as Extract<Screen, { at: "hostname" }>;
+    const input = el("input", { className: "field", value: hostNick(index), placeholder: "例: 会社のPC", maxLength: 20, "aria-label": "名前" }) as HTMLInputElement;
+    const save = (name: string) => { saveHosts({ names: { ...info.hosts?.names, [hostKey(index)]: name.trim() } }); go({ at: "hosts" }); };
+    return [
+      back({ at: "hosts" }, `${index}番の名前`),
+      div("card", p("このスマホの中だけで使う名前です。キーボードには書き込みません。", "note"), input, btn("保存", () => save(input.value), "wide primary")),
     ];
   },
   live: () => [

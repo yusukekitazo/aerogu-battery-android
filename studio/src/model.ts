@@ -1,7 +1,7 @@
 // Everything the app can change, expressed as edits of the keyboard's own
 // source files. A Project holds the files as GitHub has them and as edited.
 import { appendNode, blank, find, indentAt, parse, prop, removeNode, setProp, splice, value, walk, type Node } from "./dts";
-import { HOSTS, hostName, hostsProblem, readHosts, writeHosts, type Hosts } from "./hosts";
+import { HOSTS, SYSTEMS, hostName, hostsProblem, readHosts, writeHosts, type Hosts } from "./hosts";
 import { applyEdits, evaluate, parseBindings, parseKeymap, sourceDefines } from "./keymap";
 
 export interface Files { [path: string]: string }
@@ -315,11 +315,13 @@ export class Project {
     ];
     for (const [key, name, show] of names) if (this.isChanged(key)) list.push({ where: name, before: show(old.get(key)!), after: show(this.get(key)!) });
     const a = old.hosts(), b = this.hosts();
-    const swap = (n: number) => ["そのまま", "入れ替え", "自動"][n];
+    const swap = (n: number) => ["そのまま", "入れ替え", "Macなら入れ替え"][n];
+    const kind = ["US", "JIS", "OSに合わせる"];
     for (let i = 0; i < HOSTS; i++) {
       if (a.command[i] !== b.command[i]) list.push({ where: `${hostName(i)}、CtrlとCommand`, before: swap(a.command[i]), after: swap(b.command[i]) });
-      if (a.jis[i] !== b.jis[i]) list.push({ where: `${hostName(i)}、相手の配列`, before: a.jis[i] ? "JIS" : "US", after: b.jis[i] ? "JIS" : "US" });
+      if (a.jis[i] !== b.jis[i]) list.push({ where: `${hostName(i)}、配列`, before: kind[a.jis[i]], after: kind[b.jis[i]] });
     }
+    SYSTEMS.forEach((name, i) => { if (a.osJis[i] !== b.osJis[i]) list.push({ where: `${name}のときの配列`, before: kind[Number(a.osJis[i])], after: kind[Number(b.osJis[i])] }); });
     return list;
   }
 }

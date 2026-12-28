@@ -5,8 +5,8 @@ import { bytesField, deframer, fields, frame, varintField } from "../src/wire";
 const NAMES: Record<string, string> = { kp: "Key Press", trans: "Transparent", mo: "Momentary Layer", lt: "Layer-Tap", mt: "Mod-Tap", bt: "Bluetooth", mkp: "Mouse Key Press", sk: "Sticky Key", bootloader: "Bootloader", studio_unlock: "Studio Unlock" };
 
 const profile = (i: number, bonded: number, detected: number, effective: number) => bytesField(2, [...(i ? varintField(1, i) : []), ...varintField(2, bonded), ...varintField(4, detected), ...varintField(6, effective)]);
-/** USB empty, Android on 1, a Mac set by hand and in use on 2, the rest unpaired. */
-const HOST_STATE = [...bytesField(1, varintField(2, 1)), ...profile(0, 1, 6, 6), ...profile(1, 1, 5, 3), ...profile(2, 0, 1, 1), ...varintField(3, 1), ...varintField(4, 3)];
+/** USB empty, Android on 1, a Mac set by hand and in use on 2, Windows on 3, the rest unpaired. */
+const HOST_STATE = [...bytesField(1, varintField(2, 1)), ...profile(0, 1, 6, 6), ...profile(1, 1, 5, 3), ...profile(2, 1, 2, 2), ...varintField(3, 1), ...varintField(4, 3)];
 
 /** A keyboard running firmware built from `source`. */
 export function keyboard(source: string, locked = false, version = "a7e3ff5") {

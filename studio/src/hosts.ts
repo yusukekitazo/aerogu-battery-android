@@ -5,26 +5,37 @@ import { parse, setProp, splice, value, type Node } from "./dts";
 /** 0 = as in the keymap, 1 = always swapped, 2 = swapped for a Mac, iPhone or iPad. */
 export type Command = 0 | 1 | 2;
 /** USB, then BT_SEL 0 to 4. */
-export interface Hosts { command: Command[]; jis: boolean[] }
+/** 0 = US, 1 = JIS, 2 = as the system on the other side says (Hosts.osJis). */
+export type Layout = 0 | 1 | 2;
+/** The systems that can have a rule, in the order of the firmware. */
+export const SYSTEMS = ["Windows", "Mac・iPhone", "Android"];
+export interface Hosts { command: Command[]; jis: Layout[]; osJis: boolean[] }
 export const HOSTS = 6;
-export const hostName = (i: number) => (i ? `Bluetooth ${i}` : "USB");
+export const hostName = (i: number) => (i ? `${i}番` : "USB");
+/** Which rule belongs to a system the keyboard named; -1 without one. Over USB, Android looks like Linux. */
+export const ruleOf = (os: string) => (os === "Windows" ? 0 : os === "Mac" || os === "iPhone・iPad" ? 1 : os === "Android" || os === "Linux" ? 2 : -1);
+/** What the firmware will do on connection `i`, with this system on the other side. */
+export function outcome(h: Hosts, i: number, os: string): { jis: boolean; swap: boolean } {
+  const rule = ruleOf(os);
+  return { jis: h.jis[i] === 1 || (h.jis[i] === 2 && rule >= 0 && h.osJis[rule]), swap: h.command[i] === 1 || (h.command[i] === 2 && rule === 1) };
+}
 
 const INCLUDE = "#include <aerogu_host.dtsi>";
 /** Fixed commits, like every other module: an update elsewhere must not break a build. */
 const MODULES = [
   { name: "zmk-layout-shift", url: "https://github.com/kot149/zmk-layout-shift", revision: "48cf0ab8d322c2d04b3a1bd47431f0eeb7f4e0c9" },
   // The branch zmk-host of this app's repository.
-  { name: "zmk-aerogu-host", url: "https://github.com/yusukekitazo/aerogu-battery-android", revision: "29d05cb9ac7463f87eb74d3996f2444796611d5f" },
+  { name: "zmk-aerogu-host", url: "https://github.com/yusukekitazo/aerogu-battery-android", revision: "4bc82e230eb2898b57d689ba81470d7285751212" },
 ];
 
 const node = (keymap: string): Node | undefined => parse(keymap).children.find((n) => n.name === "&aerogu_host");
-const numbers = (keymap: string, n: Node, name: string) =>
-  Array.from({ length: HOSTS }, (_, i) => Number((value(keymap, n, name) ?? "").match(/\d+/g)?.[i] ?? 0));
+const numbers = (keymap: string, n: Node, name: string, count = HOSTS) =>
+  Array.from({ length: count }, (_, i) => Number((value(keymap, n, name) ?? "").match(/\d+/g)?.[i] ?? 0));
 
 export function readHosts(keymap: string): Hosts {
   const n = node(keymap);
-  if (!n) return { command: Array(HOSTS).fill(0), jis: Array(HOSTS).fill(false) };
-  return { command: numbers(keymap, n, "command") as Command[], jis: numbers(keymap, n, "jis").map(Boolean) };
+  if (!n) return { command: Array(HOSTS).fill(0), jis: Array(HOSTS).fill(0), osJis: SYSTEMS.map(() => false) };
+  return { command: numbers(keymap, n, "command") as Command[], jis: numbers(keymap, n, "jis") as Layout[], osJis: numbers(keymap, n, "os-jis", SYSTEMS.length).map(Boolean) };
 }
 
 /** Why this keyboard cannot have these settings, or null. */
@@ -37,10 +48,11 @@ export function hostsProblem(keymap: string, west: string | undefined): string |
 }
 
 export function writeHosts(keymap: string, west: string, h: Hosts): { keymap: string; west: string } {
-  const command = `<${h.command.join(" ")}>`, jis = `<${h.jis.map(Number).join(" ")}>`;
+  const command = `<${h.command.join(" ")}>`, jis = `<${h.jis.join(" ")}>`, osJis = `<${h.osJis.map(Number).join(" ")}>`;
   if (node(keymap)) {
     keymap = setProp(keymap, node(keymap)!, "command", command);
-    return { keymap: setProp(keymap, node(keymap)!, "jis", jis), west };
+    keymap = setProp(keymap, node(keymap)!, "jis", jis);
+    return { keymap: setProp(keymap, node(keymap)!, "os-jis", osJis), west: addModules(west) };
   }
   const problem = hostsProblem(keymap, west);
   if (problem) throw new Error(problem);
@@ -48,13 +60,17 @@ export function writeHosts(keymap: string, west: string, h: Hosts): { keymap: st
   const last = [...keymap.matchAll(/^#include .*(?:\r?\n|$)/gm)].at(-1)!;
   const at = last.index! + last[0].length;
   const text = [INCLUDE, "", "/* 接続先ごとの設定: USB、BT_SEL 0〜4。aerogu Studioが書き換えます */",
-    "&aerogu_host {", `    command = ${command};`, `    jis = ${jis};`, "};", ""].join("\n");
+    "&aerogu_host {", `    command = ${command};`, `    jis = ${jis};`, `    os-jis = ${osJis};`, "};", ""].join("\n");
   return { keymap: splice(keymap, at, at, text), west: addModules(west) };
 }
 
 /** As first entries of the project list, in its own indentation. */
 function addModules(west: string): string {
-  const head = /^([ \t]+)projects:[ \t]*\r?\n/m.exec(west)!;
+  // An older version of this app's own module does not know every setting.
+  const own = MODULES[1];
+  west = west.replace(new RegExp(`(name:\\s*${own.name}\\s*\\n\\s*url:.*\\n\\s*revision:\\s*)[0-9a-f]+`), `$1${own.revision}`);
+  const head = /^([ \t]+)projects:[ \t]*\r?\n/m.exec(west);
+  if (!head) return west;
   const at = head.index + head[0].length;
   const indent = /^([ \t]*)- /m.exec(west.slice(at))?.[1] ?? `${head[1]}  `;
   const text = MODULES.filter((m) => !new RegExp(`name:\\s*${m.name}\\s*$`, "m").test(west))
