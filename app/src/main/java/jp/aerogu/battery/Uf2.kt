@@ -33,4 +33,27 @@ object Uf2 {
         }
         return null
     }
+
+    private val SOFTDEVICE = mapOf(0x26000L to 6, 0x27000L to 7)
+
+    /**
+     * Whether a file that passed [check] belongs on the board with this INFO_UF2.TXT.
+     *
+     * @return what is wrong, or null when it fits
+     */
+    fun boardProblem(info: String, data: ByteArray): String? {
+        val line = { name: String ->
+            info.lines().firstOrNull { it.trim().startsWith("$name:", ignoreCase = true) }?.substringAfter(':')?.trim()
+        }
+        val model = line("Model") ?: line("Board-ID") ?: "別の機種"
+        // The names differ between makers ("nRF52840-SeeedXiao-v1", "nRF52840-nicenano").
+        if (!"${line("Model")} ${line("Board-ID")}".contains("nRF52840", ignoreCase = true)) {
+            return "つながっているのは「$model」です。nRF52840用のFWなので、書き込みをやめました"
+        }
+        val start = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).getInt(12).toLong()
+        val needs = SOFTDEVICE[start] ?: return null
+        // The application starts right behind the SoftDevice: the wrong one would not run.
+        val has = Regex("(\\d+)\\.\\d+\\.\\d+").find(line("SoftDevice").orEmpty())?.groupValues?.get(1)?.toInt() ?: return null
+        return if (has == needs) null else "このFWはSoftDevice $needs 用ですが、「$model」は $has です。書き込みをやめました"
+    }
 }

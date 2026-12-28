@@ -1,6 +1,8 @@
 // The app's screens. State lives in `s`; every change redraws the screen.
 import { connectNative } from "./ble";
-import { builtFrom, commitOf, enterBootloader, readBuild, readHosts, readPairings, type Pairing } from "./bootloader";
+import { builtFrom, commitOf, enterBootloader, readBuild, readPairings, type Pairing, preferUsb, readConnections, selectHost } from "./bootloader";
+import { bounced, openSwitches, readHealth, type Health, type Incident, type Switch } from "./diagnostics";
+import type { ByteTransport } from "./guard";
 import type { Host } from "./bootloader";
 import { SYSTEMS, outcome, type Command, type Hosts, type Layout } from "./hosts";
 import { FirmwareError, roleOf, serialDfu, uf2ToImage, type FirmwareImage } from "./firmware";
@@ -10,9 +12,9 @@ import {
 } from "./flow";
 import type { Mismatch } from "./keymap";
 import { Live, LiveError } from "./live";
-import { Project, type Change, type Files, type Key, type Macro, type Setting } from "./model";
-import { decode, isBootloader, isKeyboard, Usb, type UsbDevice } from "./usb";
-import { cap, describe, groups, holdChoices, MODS, readKey, writeKey } from "./picker";
+import { Project, type Change, type Files, type Key, type Macro, type Setting, FLAVOR_NAMES, FLAVORS, holdName, type ComboTiming, type HoldTiming } from "./model";
+import { decode, isBootloader, isKeyboard, isKnownBoard, Usb, type UsbDevice } from "./usb";
+import { cap, describe, groups, holdChoices, MODS, NOTHING, ownOf, readKey, writeKey } from "./picker";
 
 /** Implemented by AppBridge.kt. */
 interface NativeApp {
@@ -23,7 +25,8 @@ interface NativeApp {
   /** While on, every new battery value arrives in __aeroguBattery. */
   watch(on: boolean): void;
   /** Real-time widgets while the app is closed. */
-  setLive(on: boolean): void;
+  setWidgetTime(minutes: number): void;
+  copy(text: string): void;
   setToken(token: string): void;
   openUrl(url: string): void;
   addWidget(size: string): void;
@@ -51,18 +54,21 @@ interface Saved { loaded: Loaded; edited: Files }
 interface Info {
   /** The screen a widget's button asked for, told once. */
   open: string | null;
-  dark: boolean; theme: Theme; live: boolean;
+  dark: boolean; theme: Theme; live: boolean; minutes: number;
   permission: boolean; bluetooth: boolean; devices: { address: string; name: string }[]; address: string | null; name: string;
   hasToken: boolean; slots: Slot[]; target: Target | null; job: Job | null; project: Saved | null;
   versions: Partial<Record<Side, Version>> | null;
   /** The connections as last read, and the user's own names for them by address. */
-  hosts: { list?: Host[]; names?: Record<string, string> } | null;
+  hosts: { list?: Host[]; usbFirst?: boolean | null; names?: Record<string, string> } | null;
 }
 type Screen =
-  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" | "hosts" }
+  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" | "hosts" | "health" | "switches" }
   | { at: "hostname"; index: number }
   | { at: "update"; build: Build; halves: Halves; clean: boolean }
-  | { at: "combo"; id: string | null; positions: number[]; binding: string | null }
+  | { at: "combo"; id: string | null; positions: number[]; binding: string | null; timing: ComboTiming }
+  /** `target`: the key it was opened from, which gets the result. */
+  | { at: "tap"; label: string | null; steps: (string | null)[]; term: number; pick: number; target: { layer: number; key: number } | null }
+  | { at: "hold"; label: string; timing: HoldTiming; from: "keys" | "combos" }
   | { at: "macro"; label: string | null; name: string; steps: string[]; pick: number | null }
   | { at: "gesture"; pattern: string };
 
@@ -78,7 +84,7 @@ let info = JSON.parse(AeroguApp.info()) as Info;
 (window as any).__aeroguTheme(info.dark);
 const s = {
   screen: { at: "home" } as Screen,
-  layer: 0, key: 0, group: "文字", list: "コンボ" as "コンボ" | "マクロ",
+  layer: 0, key: 0, group: "文字", list: "コンボ" as "コンボ" | "マクロ" | "ダブルタップ" | "長押し",
   loading: "", error: "", notice: "", good: "", reading: false,
   live: "off" as "off" | "connecting" | "on" | "failed", liveNote: "",
   mismatches: null as Mismatch[] | null,
@@ -88,7 +94,10 @@ const s = {
   /** What the keyboard said about its firmware, until it is matched with a build. */
   running: null as { version: string; time: string } | null,
   pairings: null as Pairing[] | null,
-  file: null as { name: string; size: number; central: boolean | null } | null,
+  health: null as Health | null, healthState: "" as "" | "reading" | "failed" | "missing",
+  /** `start`: the counts when the screen was opened. Presses since then are the test. */
+  switches: null as { start: Switch[]; now: Switch[]; error: string } | null,
+  files: null as { name: string; size: number; central: boolean }[] | null,
   progress: null as null | { step: number; title: string; detail: string; percent?: number; choices?: { label: string; run: () => void; main?: boolean }[]; done?: boolean },
 };
 let project: Project | null = null;
@@ -129,7 +138,7 @@ const NAV: [Screen["at"], string, string][] = [
   ["combos", "コンボ", '<rect x="3" y="5" width="7" height="7" rx="2"/><rect x="14" y="5" width="7" height="7" rx="2"/><path d="M6.500 16v1.500a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V16"/>'],
   ["ball", "ボール", '<circle cx="12" cy="12" r="8"/><circle cx="9.500" cy="9.500" r="1.500"/>'],
 ];
-const PARENT: Partial<Record<Screen["at"], Screen["at"]>> = { combo: "combos", macro: "combos", gesture: "ball", hostname: "hosts", pairings: "hosts" };
+const PARENT: Partial<Record<Screen["at"], Screen["at"]>> = { switches: "health", tap: "combos", hold: "combos", combo: "combos", macro: "combos", gesture: "ball", hostname: "hosts", pairings: "hosts" };
 const hasBall = () => !!project && (project.get("cpi") !== undefined || project.gestures().length > 0);
 
 let lastAt = "", awake = false;
@@ -160,7 +169,14 @@ function draw(top = false) {
 
 // --- shared pieces ------------------------------------------------------------
 const layerNames = () => project!.layers().map((l) => l.name);
-const say = (binding: string) => describe(binding, layerNames());
+let ownText = "", ownNames = NOTHING;
+/** Read once per version of the keymap: every key cap asks for it. */
+const own = () => {
+  const text = project?.files[info.target!.path] ?? "";
+  if (text !== ownText) { ownText = text; ownNames = project ? ownOf(project) : NOTHING; }
+  return ownNames;
+};
+const say = (binding: string) => describe(binding, layerNames(), own());
 
 function board(keys: Key[], className: string, draw1: (i: number) => HTMLElement, gapPx: number) {
   const x0 = Math.min(...keys.map((k) => k.x)), y0 = Math.min(...keys.map((k) => k.y));
@@ -210,10 +226,10 @@ function place(position: number): string {
   const n = own.filter((k) => Math.round(k.y) === rows[row]).sort((a, b) => a.x - b.x).indexOf(keys[position]) + 1;
   return `${left ? "左" : "右"}${name}の${n}番目`;
 }
-const keyLabel = (i: number) => cap(project!.layers()[0].bindings[i], layerNames()).main || `${i}番`;
+const keyLabel = (i: number) => cap(project!.layers()[0].bindings[i], layerNames(), own()).main || `${i}番`;
 
 function capView(binding: string, state: string, i: number, onclick: () => void) {
-  const { main, sub } = cap(binding, layerNames());
+  const { main, sub } = cap(binding, layerNames(), own());
   const size = main.length > 5 ? 8 : main.length > 3 ? 10 : main.length > 1 ? 13 : 17;
   return btn([el("span", { style: { fontSize: `${size}px` } }, main), !!sub && el("small", null, sub)], onclick, `k ${main ? "" : "none"} ${state}`, { "aria-label": `${place(i)} ${say(binding)}` });
 }
@@ -239,6 +255,41 @@ function picker(current: string | null, choose: (binding: string) => void, simpl
       p("長押ししたとき", "note"),
       div("seg", holdChoices(layerNames()).map(({ label, hold }) => btn(label, () => choose(writeKey({ ...key, hold })), "", pressed(JSON.stringify(hold) === JSON.stringify(key.hold))))),
     ] : []),
+  ];
+}
+
+const lists = () => div("seg", (["コンボ", "マクロ", "ダブルタップ", "長押し"] as const).map((t) => btn(t, () => { s.list = t; s.error = ""; draw(); }, "", { "aria-pressed": s.list === t })));
+
+function msSlider(name: string, now: number, min: number, max: number, step: number, set: (n: number) => void) {
+  const show = (n: number) => (n ? `${n / 1000}秒` : "なし");
+  const shown = el("b", null, show(now));
+  return el("label", { className: "slide" }, el("span", null, name, shown), el("input", {
+    type: "range", min: Math.min(min, now), max: Math.max(max, now), step, value: now,
+    oninput: (e: Event) => { const n = Number((e.target as HTMLInputElement).value); shown.textContent = show(n); set(n); },
+  }));
+}
+
+function openTap(label: string | null, target: { layer: number; key: number } | null, first: string | null = null) {
+  const t = label ? project!.tapDances().find((x) => x.label === label)! : { steps: [first, null], term: 200 };
+  s.error = "";
+  go({ at: "tap", label, steps: [...t.steps], term: t.term, pick: first ? 1 : 0, target });
+}
+function openHold(label: string, from: "keys" | "combos") {
+  const { term, quick, idle, flavor } = project!.holdTaps().find((h) => h.label === label)!;
+  s.error = "";
+  go({ at: "hold", label, timing: { term, quick, idle, flavor }, from });
+}
+/** What else can be done with the key on the key screen. */
+function more(binding: string): Child[] {
+  const head = binding.split(" ")[0].slice(1);
+  const target = { layer: s.layer, key: s.key };
+  if (project!.tapDances().some((t) => t.label === head)) {
+    const n = project!.uses(head);
+    return [btn("ダブルタップを変える", () => openTap(head, null)), n > 1 && p(`このダブルタップは${n}か所で使っています。変えると、すべてに効きます。`, "note")];
+  }
+  return [
+    !["trans", "none"].includes(head) && btn("2回押したときを足す", () => openTap(null, target, binding)),
+    project!.holdTaps().some((h) => h.label === head) && btn("長押しの効き方", () => openHold(head, "keys")),
   ];
 }
 
@@ -305,6 +356,8 @@ async function entered() {
   if (s.screen.at === "home") void readBattery();
   if (s.screen.at === "pairings") void loadPairings();
   if (s.screen.at === "hosts") void loadHosts();
+  if (s.screen.at === "health" && !s.health) void loadHealth();
+  if (s.screen.at === "switches") void watchSwitches();
   if (s.screen.at === "history" && info.target) {
     s.error = "";
     try { await loadBuilds(); } catch (e) { s.error = message(e); }
@@ -389,14 +442,100 @@ async function loadHosts() {
     link = transport.abortController;
     if (here()) {
       quiet = link;
-      const list = await readHosts(transport);
-      if (info === mine) { s.hostsState = list ? "" : "missing"; if (list) saveHosts({ list }); }
+      const found = await readConnections(transport);
+      if (info === mine) { s.hostsState = found ? "" : "missing"; if (found) saveHosts(found); }
     }
   } catch { if (info === mine) s.hostsState = "failed"; }
   link?.abort();
   if (quiet === link) quiet = null;
   if (info === mine && s.hostsState === "reading") s.hostsState = "";
   if (here()) draw();
+}
+
+/** Moves the keyboard to another device, or to USB or Bluetooth first. The same as pressing its key. */
+async function connection(what: (t: ByteTransport) => Promise<boolean | null>) {
+  if (s.hostsState === "reading") return;
+  const mine = info;
+  s.hostsState = "reading"; s.error = ""; draw();
+  let done: boolean | null = false;
+  try {
+    const transport = await connectNative();
+    quiet = transport.abortController;
+    done = await what(transport);
+    transport.abortController.abort(); quiet = null;
+  } catch { /* told below */ }
+  if (info !== mine) return;
+  s.hostsState = "";
+  if (!done) s.error = "切り替えられませんでした。キーボードのキーで切り替えてください。";
+  if (s.screen.at !== "hosts") return;
+  draw();
+  if (done) { await sleep(600); if (s.screen.at === "hosts") void loadHosts(); }
+}
+
+async function loadHealth() {
+  if (!info.permission || s.healthState === "reading") return;
+  const mine = info, here = () => info === mine && s.screen.at === "health";
+  s.healthState = "reading" as typeof s.healthState; draw();
+  let link: AbortController | null = null, state: "" | "failed" | "missing" = "failed";
+  try {
+    const transport = await connectNative();
+    link = transport.abortController;
+    if (here()) {
+      quiet = link;
+      const found = await readHealth(transport);
+      if (info === mine) { state = found ? "" : "missing"; s.health = found ?? s.health; }
+    }
+  } catch { /* told on the screen */ }
+  link?.abort();
+  if (quiet === link) quiet = null;
+  if (info === mine) s.healthState = state;
+  if (here()) draw();
+}
+
+/** Counts key presses for as long as the screen is open. */
+async function watchSwitches() {
+  if (!info.permission || !project) return;
+  const mine = info, here = () => info === mine && s.screen.at === "switches";
+  s.switches = null; draw();
+  let link: AbortController | null = null, error = "キーボードから読めません。スマホにつないで、もう一度開いてください。";
+  try {
+    const transport = await connectNative();
+    link = transport.abortController;
+    if (!here()) throw new Error();
+    quiet = link;
+    const read = await openSwitches(transport, project.layers()[0].bindings.length);
+    if (!read) error = "このキーボードのFWは、キーの回数を数えていません。";
+    for (let start: Switch[] | null = null; read && here();) {
+      const now = await read();
+      if (!now) break;
+      start ??= now;
+      const before = JSON.stringify(s.switches?.now);
+      s.switches = { start, now, error: "" };
+      if (here() && before !== JSON.stringify(now)) draw();
+      await sleep(400);
+    }
+  } catch { /* told below */ }
+  link?.abort();
+  if (quiet === link) quiet = null;
+  if (!here()) return;
+  s.switches = { ...(s.switches ?? { start: [], now: [] }), error };
+  draw();
+}
+
+const duration = (sec: number) => (sec < 60 ? `${Math.round(sec)}秒` : sec < 3600 ? `${Math.round(sec / 60)}分` : sec < 86400 ? `${Math.floor(sec / 3600)}時間${Math.round((sec % 3600) / 60)}分` : `${Math.floor(sec / 86400)}日${Math.round((sec % 86400) / 3600)}時間`);
+const INCIDENTS = { freeze: "固まったので再起動した", fatal: "エラーで止まって再起動した", reset: "思わぬ再起動" };
+
+/** For whoever helps with a problem. Holds no addresses and no names of paired devices. */
+function report(): string {
+  const h = s.health!, d = h.device;
+  const half = (name: string, all: Incident[] | null) => [`■ ${name}の記録: ${all ? `${all.length}件` : "読めない"}`, ...(all ?? []).map((i) => `#${i.id} ${INCIDENTS[i.kind]} 起動から${duration(i.uptimeS)} ${i.detail}`)];
+  const chatter = s.switches?.now.flatMap((k, n) => (bounced(k) ? [`${place(n)}: ${k.presses}回中、5ms未満${k.soon[0]} 10ms未満${k.soon[1]} 20ms未満${k.soon[2]}`] : []));
+  return [
+    `${info.name} aerogu Studio`,
+    ...(d ? [`FW ${d.version}（${d.built}）`, `ZMK ${d.zmk} / Zephyr ${d.zephyr} / ${d.board}`, `起動から ${duration(d.uptimeMs / 1000)}`, `前回の起動の理由 ${d.resets.join("、") || "不明"}`, ...(d.failed.length ? [`動いていない部品 ${d.failed.join("、")}`] : [])] : []),
+    ...half("右手", h.incidents.right), ...half("左手", h.incidents.left),
+    ...(chatter ? ["■ 二重入力の疑い", ...(chatter.length ? chatter : ["なし"])] : []),
+  ].join("\n");
 }
 
 const saveHosts = (part: Partial<NonNullable<Info["hosts"]>>) => { info.hosts = { ...info.hosts, ...part }; AeroguApp.save(info.address!, "hosts", JSON.stringify(info.hosts)); };
@@ -584,11 +723,12 @@ const views: Record<Screen["at"], () => Child[]> = {
         !!s.mismatches?.length && row("本体に残った設定", `${s.mismatches.length}か所`, () => go({ at: "stored" })),
         sleepMinutes !== undefined && row("スリープ", sleepMinutes ? `${sleepMinutes}分` : "なし", () => go({ at: "sleep" })),
         info.target && row("前のFWに戻す", "", () => go({ at: "history" })),
+        row("診断", "", () => go({ at: "health" })),
         row("手元のFWファイルを書き込む", ".uf2", () => go({ at: "file" })),
         info.target && row("GitHubから読み込み直す", info.target.repo.split("/")[1], () => void reload()),
         info.hasToken && row("アクセスキー", "登録済み", () => go({ at: "token" })),
         row("画面の明るさ", THEMES.find(([t]) => t === info.theme)![1], () => go({ at: "theme" })),
-        row("ウィジェットの残量", info.live ? "リアルタイム" : "15分ごと", () => go({ at: "live" })),
+        row("ウィジェットの残量", widgetTime(info.live ? 0 : info.minutes), () => go({ at: "live" })),
         row("ウィジェットを追加", "", () => go({ at: "widget" })))),
     ];
   },
@@ -598,7 +738,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     !!info.devices.length && div("card", label("PAIRED"), div("list", info.devices.map((d) => row(d.name, d.address === info.address ? "使用中" : "", () => {
       AeroguApp.select(d.address, d.name);
       info = JSON.parse(AeroguApp.info()) as Info;
-      Object.assign(s, { mismatches: null, repos: null, paths: null, layer: 0, key: 0, error: "", live: "off", loading: "", reading: false, progress: null, notice: "", runs: null, versionRead: false, running: null, file: null, hostsState: "" });
+      Object.assign(s, { mismatches: null, repos: null, paths: null, layer: 0, key: 0, error: "", live: "off", loading: "", reading: false, progress: null, notice: "", runs: null, versionRead: false, running: null, files: null, health: null, healthState: "", switches: null, hostsState: "" });
       restore(); go({ at: "home" }); void reload();
     })))),
     p("ペアリング済みの機器が出ます。新しいキーボードは、先にスマホのBluetooth設定でペアリングしてください。", "note"),
@@ -641,17 +781,29 @@ const views: Record<Screen["at"], () => Child[]> = {
       div("card",
         div("card-head", el("h2", null, say(binding), chip(place(s.key))), binding !== was[s.key] && btn("元に戻す", () => { if (edit(() => project!.setKey(s.layer, s.key, was[s.key]))) void tryKey(s.layer, s.key); }, "ghost")),
         s.error && p(s.error, "notice bad"),
-        picker(binding, (b) => { if (edit(() => project!.setKey(s.layer, s.key, b))) void tryKey(s.layer, s.key); })),
+        picker(binding, (b) => { if (edit(() => project!.setKey(s.layer, s.key, b))) void tryKey(s.layer, s.key); }),
+        ...more(binding)),
     ];
   },
   combos() {
     if (!project) return needProject("コンボ");
+    if (s.list === "ダブルタップ" || s.list === "長押し") {
+      const taps = s.list === "ダブルタップ";
+      return [
+        top(taps ? "Tap dance" : "Hold", s.list, taps && btn("追加", () => openTap(null, null), "primary")),
+        lists(),
+        div("card", div("list", taps
+          ? project.tapDances().map((t) => row(say(`&${t.label}`), `${t.term / 1000}秒`, () => openTap(t.label, null)))
+          : project.holdTaps().map((h) => row(holdName(h.label), `${h.term / 1000}秒、${FLAVOR_NAMES[h.flavor] ?? h.flavor}`, () => openHold(h.label, "combos"))))),
+        p(taps ? "作ったものは、キーの画面の「ダブルタップ」から選べます。キーの画面で「2回押したときを足す」を押すと、そのキーに直接付きます。FWに反映すると使えます。" : "どのくらい押すと長押しになるかを決めます。同じ種類のキーすべてに効きます。FWに反映すると変わります。", "note"),
+      ];
+    }
     const combos = s.list === "コンボ";
     return [
-      top(combos ? "Combos" : "Macros", s.list, btn("追加", () => { s.error = ""; go(combos ? { at: "combo", id: null, positions: [], binding: null } : { at: "macro", label: null, name: "", steps: [], pick: null }); }, "primary")),
-      div("seg", (["コンボ", "マクロ"] as const).map((t) => btn(t, () => { s.list = t; draw(); }, "", { "aria-pressed": s.list === t }))),
+      top(combos ? "Combos" : "Macros", s.list, btn("追加", () => { s.error = ""; go(combos ? { at: "combo", id: null, positions: [], binding: null, timing: { timeout: 50, idle: 150, layers: [] } } : { at: "macro", label: null, name: "", steps: [], pick: null }); }, "primary")),
+      lists(),
       div("card", div("list", combos
-        ? project.combos().map((c) => btn([div("caps names", c.positions.map((i) => el("span", null, keyLabel(i)))), el("span", null, say(c.binding))], () => { s.error = ""; go({ at: "combo", ...c }); }, "row"))
+        ? project.combos().map((c) => btn([div("caps names", c.positions.map((i) => el("span", null, keyLabel(i)))), el("span", null, say(c.binding))], () => { s.error = ""; go({ at: "combo", ...c, timing: project!.comboTiming(c.id) }); }, "row"))
         : project.macros().map((m) => btn([el("span", { className: "names" }, m.label), el("span", null, macroText(m))], () => { s.error = ""; go({ at: "macro", label: m.label, name: m.label, steps: [...m.steps], pick: null }); }, "row")))),
       p(`${s.list}は、FWに反映すると使えます。`, "note"),
     ];
@@ -664,9 +816,57 @@ const views: Record<Screen["at"], () => Child[]> = {
       p("いっしょに押すキー", "note"),
       div("case keys", board(compact(allKeys()), "", (i) => capView(names[i], c.positions.includes(i) ? "on" : "", i, () => { c.positions = c.positions.includes(i) ? c.positions.filter((x) => x !== i) : [...c.positions, i].sort((a, b) => a - b); draw(); }), 3)),
       div("card", el("h2", null, c.binding ? say(c.binding) : "何をするか選ぶ"), picker(c.binding, (b) => { c.binding = b; draw(); }, true)),
+      div("card", el("h2", null, "効き方"),
+        msSlider("そろうまでの時間", c.timing.timeout, 20, 300, 10, (n) => { c.timing.timeout = n; }),
+        msSlider("直前の入力から空ける時間", c.timing.idle, 0, 500, 10, (n) => { c.timing.idle = n; }),
+        p("続けて打っていると誤って出るときは、空ける時間を長くします。0なら、いつでも出ます。", "note"),
+        p("使う層", "note"),
+        div("seg", btn("すべて", () => { c.timing.layers = []; draw(); }, "", { "aria-pressed": !c.timing.layers.length }), ...layerNames().map((n, i) => btn(n, () => { const l = c.timing.layers; c.timing.layers = l.includes(i) ? l.filter((x) => x !== i) : [...l, i].sort((x, y) => x - y); draw(); }, "", { "aria-pressed": c.timing.layers.includes(i) })))),
       s.error && p(s.error, "notice bad"),
-      btn("決める", () => { if (edit(() => project!.setCombo(c.id, c.positions, c.binding!))) go({ at: "combos" }); }, "wide primary", { disabled: !c.binding || c.positions.length < 2 }),
+      btn("決める", () => { if (edit(() => { project!.setCombo(c.id, c.positions, c.binding!); project!.setComboTiming(c.id ?? project!.combos().at(-1)!.id, c.timing); })) go({ at: "combos" }); }, "wide primary", { disabled: !c.binding || c.positions.length < 2 }),
       c.id && btn("このコンボを消す", () => { if (edit(() => project!.removeCombo(c.id!))) go({ at: "combos" }); }),
+    ];
+  },
+  tap() {
+    const t = s.screen as Extract<Screen, { at: "tap" }>;
+    const to: Screen = { at: t.target ? "keys" : "combos" };
+    return [
+      back(to, t.label ? "ダブルタップ" : "ダブルタップを追加"),
+      t.target && p(`${layerNames()[t.target.layer]}の、${place(t.target.key)}のキーに付けます。`, "note"),
+      div("card", div("list", t.steps.map((b, i) => btn([el("span", { className: "names" }, `${i + 1}回押す`), el("span", null, b ? say(b) : "選ぶ")], () => { t.pick = i; draw(); }, "row", { "aria-pressed": t.pick === i, "aria-label": `${i + 1}回押す ${b ? say(b) : "未選択"}` }))),
+        div("two", t.steps.length < 4 && btn(`${t.steps.length + 1}回押したときも足す`, () => { t.steps.push(null); t.pick = t.steps.length - 1; draw(); }, "ghost"), t.steps.length > 2 && btn(`${t.steps.length}回目を消す`, () => { t.steps.pop(); t.pick = Math.min(t.pick, t.steps.length - 1); draw(); }, "ghost"))),
+      div("card", el("h2", null, `${t.pick + 1}回押したときにすること`), picker(t.steps[t.pick], (b) => { t.steps[t.pick] = b; draw(); })),
+      div("card", msSlider("次に押すまで待つ時間", t.term, 100, 500, 10, (n) => { t.term = n; }), p("1回だけ押したときは、この時間だけ待ってから文字が出ます。すぐ別のキーを押せば、待たずに出ます。", "note")),
+      s.error && p(s.error, "notice bad"),
+      btn("決める", () => {
+        let label = "";
+        if (!edit(() => { label = project!.setTapDance(t.label, t.steps as string[], t.term); if (t.target) project!.setKey(t.target.layer, t.target.key, `&${label}`); })) return;
+        if (t.target) void tryKey(t.target.layer, t.target.key);
+        go(to);
+      }, "wide primary", { disabled: t.steps.some((b) => !b) }),
+      t.label && btn("このダブルタップを消す", () => { if (edit(() => project!.removeTapDance(t.label!))) go({ at: "combos" }); }),
+    ];
+  },
+  hold() {
+    const h = s.screen as Extract<Screen, { at: "hold" }>, t = h.timing;
+    const about: Record<string, string> = {
+      "hold-preferred": "時間が過ぎるか、ほかのキーを押すと長押しになります。",
+      balanced: "時間が過ぎるか、ほかのキーを押して離すと長押しになります。",
+      "tap-preferred": "時間が過ぎたときだけ長押しになります。",
+      "tap-unless-interrupted": "時間内にほかのキーを押したときだけ長押しになります。",
+    };
+    return [
+      back({ at: h.from }, holdName(h.label)),
+      p("同じ種類のキーすべてに効きます。", "note"),
+      div("card", el("h2", null, "判定のしかた"), div("list", FLAVORS.map((f) => btn([div("names", el("span", null, FLAVOR_NAMES[f]), el("div", { className: "note" }, about[f])), t.flavor === f ? chip("使用中", "ok") : el("span", null, "")], () => { t.flavor = f; draw(); }, "row", { "aria-pressed": t.flavor === f })))),
+      div("card",
+        msSlider("長押しになるまでの時間", t.term, 100, 500, 10, (n) => { t.term = n; }),
+        msSlider("続けて押すとタップになる時間", t.quick, 0, 400, 10, (n) => { t.quick = n; }),
+        p("タップしてすぐ押し続けると、長押しではなく文字の連打になります。", "note"),
+        msSlider("直前の入力から空ける時間", t.idle, 0, 400, 10, (n) => { t.idle = n; }),
+        p("速く打っている間は、必ずタップになります。0で使いません。", "note")),
+      s.error && p(s.error, "notice bad"),
+      btn("決める", () => { if (edit(() => project!.setHoldTap(h.label, t))) go({ at: h.from }); }, "wide primary"),
     ];
   },
   macro() {
@@ -723,6 +923,47 @@ const views: Record<Screen["at"], () => Child[]> = {
     const { pattern } = s.screen as Extract<Screen, { at: "gesture" }>;
     const now = project!.gestures().find((g) => g.pattern === pattern)!.binding;
     return [back({ at: "ball" }, "ジェスチャー"), div("card", el("h2", null, say(now)), picker(now, (b) => edit(() => project!.setGesture(pattern, b)), true)), s.error && p(s.error, "notice bad")];
+  },
+  health() {
+    const h = s.health, d = h?.device;
+    const line = (name: string, value: string) => el("div", { className: "row" }, el("span", null, name), el("span", { className: "value" }, value));
+    const half = (name: string, all: Incident[] | null) => [el("h2", null, name), all === null ? p(name === "左手" ? "左手からは読めません。左手のFWに記録の機能が入っていないか、右手とつながっていません。" : "このFWには、記録の機能が入っていません。", "note")
+      : !all.length ? p("異常の記録はありません。", "note")
+      : div("list", all.slice(0, 20).map((i) => el("div", { className: "row" }, div("names", el("span", null, INCIDENTS[i.kind]), el("div", { className: "note" }, i.detail)), el("span", null, `起動から${duration(i.uptimeS)}`))))];
+    const state = { "": "今の状態です。", reading: "キーボードから読んでいます", failed: "今は読めません。キーボードをスマホにつないでください。", missing: "このキーボードのFWには、診断の機能が入っていません。" }[s.healthState];
+    return [
+      back({ at: "home" }, "診断"),
+      div("card-head", p(state, "note"), s.healthState !== "reading" && btn("読み直す", () => void loadHealth(), "ghost")),
+      s.notice && p(s.notice, "notice good"),
+      project && div("card", div("list", row("キーの反応を確かめる", "", () => go({ at: "switches" })))),
+      h && div("card", label("CRASH LOG"), ...half("右手", h.incidents.right), ...(isSplit() ? half("左手", h.incidents.left) : []), h.stopped && p("記録がいっぱいで、新しい異常は記録されません。", "notice")),
+      d && div("card", label("DEVICE"), div("list",
+        line("FWの版", d.version || "不明"), line("FWを作った日時", Date.parse(d.built) ? new Date(d.built).toLocaleString("ja-JP", { dateStyle: "short", timeStyle: "short" }) : d.built),
+        line("起動してから", duration(d.uptimeMs / 1000)), line("前回の起動の理由", d.resets.join("、") || "不明"),
+        line("ZMK", d.zmk), line("Zephyr", d.zephyr), line("ボード", d.board)),
+        d.failed.length > 0 && p(`動いていない部品があります: ${d.failed.join("、")}`, "notice bad")),
+      h && btn("報告用の文章をコピー", () => { AeroguApp.copy(report()); s.notice = "コピーしました。"; draw(); s.notice = ""; }, "wide"),
+      p("読むだけで、キーボードの記録や設定は変えません。", "note"),
+    ];
+  },
+  switches() {
+    const w = s.switches, keys = allKeys(), names = project!.layers()[0].bindings;
+    const since = (i: number) => (w?.now[i]?.presses ?? 0) - (w?.start[i]?.presses ?? 0);
+    const count = keys.filter((_, i) => since(i) > 0).length;
+    const bad = keys.map((_, i) => i).filter((i) => w?.now[i] && bounced(w.now[i]) > 0);
+    const never = keys.map((_, i) => i).filter((i) => w?.now[i]?.presses === 0);
+    return [
+      back({ at: "health" }, "キーの反応"),
+      p("キーを1つずつ押してください。反応したキーは色が変わります。", "note"),
+      w?.error ? div("card-head", p(w.error, "notice bad"), btn("つなぎ直す", () => void watchSwitches(), "ghost")) : !w && p("キーボードにつないでいます", "note"),
+      !!w?.now.length && div("case keys", board(compact(keys), "", (i) => capView(names[i], bad.includes(i) ? "edited" : since(i) > 0 ? "on" : "", i, () => {}), 3)),
+      !!w?.now.length && div("card", el("h2", null, count === keys.length ? "全部のキーが反応しました" : `${count} / ${keys.length} のキーが反応`),
+        bad.length > 0 && p("二重入力の疑い（20ミリ秒以内にもう一度押された回数）", "note"),
+        bad.length > 0 && div("list", bad.map((i) => el("div", { className: "row" }, el("span", null, `${place(i)}（${keyLabel(i)}）`), el("span", null, `${w!.now[i].presses}回中 ${bounced(w!.now[i])}回`)))),
+        !bad.length && p("二重入力の疑いがあるキーはありません。", "note"),
+        never.length > 0 && p(`電源を入れてから一度も押されていないキー: ${never.map(keyLabel).join("、")}`, "note")),
+      p("二重入力の回数は、キーボードの電源を入れてからの合計です。同じキーに何度も出るなら、スイッチの接触不良かもしれません。左手のキーは、無線で届くまでの時間のずれで、多めに出ることがあります。", "note"),
+    ];
   },
   sleep() {
     const now = project!.get("sleep")!;
@@ -805,6 +1046,7 @@ const views: Record<Screen["at"], () => Child[]> = {
         div("card-head", el("h2", null, hostTitle(i)), i > 0 && btn("名前", () => go({ at: "hostname", index: i }), "ghost")),
         div("chips", host && s.hostsState !== "failed" && (host.active && host.connected ? chip("入力中", "ok") : host.connected ? chip("接続中", "ok") : chip(i ? "未接続" : "つないでいません")), host?.os && chip(host.os)),
         i > 0 && p(`${i}番${key ? `　切り替え: ${key}` : ""}`, "note"),
+        list && !host?.active && (i ? host?.paired : host?.connected && info.hosts?.usbFirst === false) && !s.hostsState && btn(i ? "この相手に切り替える" : "USBに切り替える", () => void connection((t) => (i ? selectHost(t, i - 1) : preferUsb(t, true))), "wide"),
         can && p("配列", "field-name"), can && div("seg", layouts.map(([n, name]) => btn(name, () => change((x) => { x.jis[i] = n; }), "", { "aria-pressed": n === h.jis[i] }))),
         can && p("CtrlとCommand", "field-name"), can && div("seg", swaps.map(([n, name]) => btn(name, () => change((x) => { x.command[i] = n; }), "", { "aria-pressed": n === h.command[i] }))),
         can && (h.jis[i] === 2 || h.command[i] === 2) && p(host?.os ? `今の相手（${host.os}）では、${outcomeText(i, host.os)}` : "相手のOSがまだ分からない間は、USで、CtrlとCommandはそのままです。", "note"));
@@ -820,6 +1062,7 @@ const views: Record<Screen["at"], () => Child[]> = {
       !project && p("配列を変えるには、先にホームでGitHubとつないでください。", "notice"),
       ...shown.map(card),
       card(0),
+      typeof info.hosts?.usbFirst === "boolean" && div("card", el("h2", null, "両方つながっているとき"), div("seg", ([[true, "USBに入力"], [false, "Bluetoothに入力"]] as const).map(([usb, name]) => btn(name, () => { if (info.hosts?.usbFirst !== usb) void connection((t) => preferUsb(t, usb)); }, "", { "aria-pressed": info.hosts?.usbFirst === usb }))), p("すぐ切り替わります。FWへの反映は要りません。", "note")),
       can && auto && div("card", label("BY SYSTEM"), el("h2", null, "OSごとの配列"), p("「OSに合わせる」を選んだ相手に使います。", "note"),
         ...SYSTEMS.map((name, i) => div("rule", el("span", null, name), div("seg", ["US", "JIS"].map((t, v) => btn(t, () => change((x) => { x.osJis[i] = !!v; }), "", { "aria-pressed": !!v === h.osJis[i] }))))),
         btn("全部の相手をOSに合わせる", () => change((x) => { x.jis.fill(2); x.command.fill(2); }), "wide"),
@@ -850,9 +1093,13 @@ const views: Record<Screen["at"], () => Child[]> = {
   },
   live: () => [
     back({ at: "home" }, "ウィジェットの残量"),
-    div("card", div("list", ([[false, "15分ごと"], [true, "リアルタイム"]] as const).map(([on, name]) => btn([el("span", { className: "names" }, name), on === info.live ? chip("使用中", "ok") : el("span", null, "")], () => { info.live = on; AeroguApp.setLive(on); draw(); }, "row", { "aria-pressed": on === info.live })))),
+    div("card", div("list", [0, 5, 10, 15, 30, 60].map((n) => {
+      const on = n === (info.live ? 0 : info.minutes);
+      return btn([el("span", { className: "names" }, widgetTime(n)), on ? chip("使用中", "ok") : el("span", null, "")], () => { info.live = n === 0; if (n) info.minutes = n; AeroguApp.setWidgetTime(n); draw(); }, "row", { "aria-pressed": on });
+    }))),
+    p("5分から60分は、その間隔で読み取ります。通知は出ません。スマホを使っていない間などは、Androidの都合で遅れることがあります。", "note"),
     p("リアルタイムでは、キーボードが残量の変化を知らせるたびに書き換えます。キーボードが残量を測るのは1分ごとです。", "note"),
-    p("つながっている間、残量の通知が1つ出たままになります。Androidの決まりで、常に受け取るには通知が必要です。", "note"),
+    p("リアルタイムだけは、つながっている間、残量の通知が1つ出たままになります。Androidの決まりで、常に受け取るには通知が必要です。", "note"),
     p("アプリのホームは、どちらでも開いている間は自動で更新します。", "note"),
   ],
   theme: () => [
@@ -866,16 +1113,16 @@ const views: Record<Screen["at"], () => Child[]> = {
     div("card", label("SIZES"), div("list", WIDGETS.map(([size, text]) => btn([el("strong", { className: "size" }, size.replace("x", "×")), el("span", { className: "names" }, text)], () => AeroguApp.addWidget(size), "row")))),
   ],
   file() {
-    const f = s.file, c = centralSide();
+    const files = s.files;
     return [
       back({ at: "home" }, "手元のFWファイル"),
-      p("作者から渡された .uf2 など、手元のファイルを書き込みます。中身を調べて、左右とボードが合わないものは止めます。", "note"),
+      p("作者から渡された .uf2 など、手元のファイルを書き込みます。左右の2つをまとめて選ぶと、1つずつ順番に案内します。中身を調べて、左右とボードが合わないものは止めます。", "note"),
       s.error && p(s.error, "notice bad"),
-      f && div("card", label("FILE"), el("h2", null, f.name), div("list",
+      files && div("card", label("FILE"), ...files.map((f, i) => div("", el("h2", null, `${files.length > 1 ? `${i + 1}. ` : ""}${f.name}`), div("list",
         el("div", { className: "row" }, el("span", null, "大きさ"), el("span", null, `${Math.round(f.size / 1024)} KB`)),
-        el("div", { className: "row" }, el("span", null, "書き込む手"), el("span", null, !isSplit() ? "キーボード" : sideWord(f.central ? c : other(c)))))),
-      f && btn("書き込む", () => { setJob({ title: f.name, flash: [{ file: f.name, central: !!f.central }] }); void run(flash); }, "wide primary"),
-      btn(f ? "ほかのファイルを選ぶ" : "ファイルを選ぶ", () => void pickFile(), f ? "wide" : "wide primary"),
+        el("div", { className: "row" }, el("span", null, "書き込む手"), el("span", null, !isSplit() ? "キーボード" : sideWord(half(f.central)))))))),
+      files && btn(files.length > 1 ? "2つを順番に書き込む" : "書き込む", () => { setJob({ title: files.map((f) => f.name).join("、"), flash: files.map((f) => ({ file: f.name, central: f.central })) }); void run(flash); }, "wide primary"),
+      btn(files ? "ほかのファイルを選ぶ" : "ファイルを選ぶ", () => void pickFile(), files ? "wide" : "wide primary"),
     ];
   },
 };
@@ -988,18 +1235,25 @@ function updateView(): Child[] {
 }
 
 async function pickFile() {
-  s.error = ""; s.file = null; draw();
-  const r = await call<{ name?: string; size?: number; error?: string }>("pickFile");
+  s.error = ""; s.files = null; draw();
+  const r = await call<{ files?: { name: string; size: number }[]; error?: string }>("pickFile");
   if (r.error) s.error = r.error;
-  if (!r.name) return draw();
+  if (!r.files?.length) return draw();
   try {
-    const role = roleOf(await imageOf(r.name));
-    if (!role || /settings_?reset/i.test(r.name)) throw new FirmwareError("ZMKキーボードの左右どちらのFWか分かりません。設定を消すためのファイル（settings_reset）は、ペアリングも消えるので書き込めません。");
-    s.file = { name: r.name, size: r.size!, central: role === "central" };
+    const list = [];
+    for (const f of r.files) {
+      const role = roleOf(await imageOf(f.name));
+      if (!role || /settings_?reset/i.test(f.name)) throw new FirmwareError(`${f.name} は、ZMKキーボードの左右どちらのFWか分かりません。設定を消すためのファイル（settings_reset）は、ペアリングも消えるので書き込めません。`);
+      list.push({ ...f, central: role === "central" });
+    }
+    if (list.length > 1 && list[0].central === list[1].central) throw new FirmwareError(`2つとも${sideWord(half(list[0].central))}のFWです。左右を1つずつ選んでください。`);
+    // The half with the keymap first: it can be asked to restart by itself.
+    s.files = list.sort((a, b) => Number(b.central) - Number(a.central));
   } catch (e) { s.error = message(e); }
   draw();
 }
 
+const widgetTime = (minutes: number) => (minutes ? `${minutes}分ごと` : "リアルタイム");
 const needProject = (title: string): Child[] => [
   top("Setup", title),
   s.error && p(s.error, "notice bad"),
@@ -1046,7 +1300,7 @@ function progressView(): Child[] {
   ];
 }
 /** The halves being written, for the pictures. */
-let flashing: { file: string; side: Side | null; done: boolean }[] = [];
+let flashing: { file: string; side: Side | null; done: boolean; seen?: boolean }[] = [];
 const show = (step: number, title: string, detail = "") => { s.progress = { step, title, detail }; draw(); };
 (window as any).__aeroguProgress = (text: string) => { if (s.progress) { s.progress.detail = text; if (/書き込んで|再起動/.test(text)) s.progress.choices = undefined; draw(); } };
 const finish = () => { s.progress = null; go({ at: "home" }); };
@@ -1141,8 +1395,8 @@ function bootloaderKey(side: Side): string {
 }
 
 class Cancelled extends Error {}
-/** Shows a step until `poll` finds something or a choice is pressed. */
-async function wait<T, C extends string>(progress: NonNullable<typeof s.progress>, choices: { label: string; value: C; main?: boolean }[], poll: () => Promise<T | null>): Promise<T | C> {
+/** Shows a step until `poll` finds something, a choice is pressed, or it was asked `tries` times (0.4 s each). */
+async function wait<T, C extends string>(progress: NonNullable<typeof s.progress>, choices: { label: string; value: C; main?: boolean }[], poll: () => Promise<T | null>, tries = Infinity): Promise<T | C | "late"> {
   let chosen: C | "cancel" | null = null;
   s.progress = { ...progress, choices: [...choices.map((c) => ({ label: c.label, main: c.main, run: () => { chosen = c.value; } })), { label: "やめる", run: () => { chosen = "cancel"; } }] };
   draw();
@@ -1151,11 +1405,28 @@ async function wait<T, C extends string>(progress: NonNullable<typeof s.progress
     if (chosen === "cancel") throw new Cancelled();
     if (chosen !== null) return chosen;
     if (found !== null) return found;
+    if (--tries <= 0) return "late";
     await sleep(400);
   }
 }
 
 const bootDevice = async (): Promise<UsbDevice | null> => (await usb.list()).find(isBootloader) ?? null;
+/** A running keyboard on the cable, with a serial port. */
+const cableKeyboard = async (): Promise<UsbDevice | null> => (await usb.list()).find((d) => isKeyboard(d) && d.serial) ?? null;
+
+/** After writing: the board leaves its bootloader. Seeing it come back as a keyboard is the proof; not every half does over USB. */
+async function restarted(word: string): Promise<boolean> {
+  show(3, `${word}の再起動を待っています`, "ケーブルはまだ抜かないでください。");
+  let gone = 0;
+  for (let i = 0; i < 40; i++) {
+    const list = await usb.list();
+    if (list.some(isKeyboard)) return true;
+    gone = list.some(isBootloader) ? 0 : gone + 1;
+    if (gone >= 10) return false;
+    await sleep(500);
+  }
+  throw new FlowError(`最後まで送りましたが、${word}が再起動しません。リセットボタンを1回押して、キーが動くか確かめてください。動かなければ「もう一度書き込む」を押してください。`);
+}
 
 /** Asks the half with the keymap to restart into its bootloader: over the cable if it is in, else over Bluetooth. */
 async function askBootloader(): Promise<boolean> {
@@ -1178,28 +1449,41 @@ async function flash(): Promise<void> {
   if (flashing.filter((f) => !f.done).map((f) => f.file).join() !== info.job!.flash!.map((f) => f.file).join()) flashing = info.job!.flash!.map((f) => ({ file: f.file, side: isSplit() ? half(f.central) : null, done: false }));
   const side = half(item.central), word = sideWord(side);
   const image = await imageOf(item.file);
-  let device = await bootDevice();
-  if (device) {
-    // Somebody put a half in its bootloader before: make sure which one it is.
-    if (isSplit() && !item.id) {
-      const answer = await wait({ step: 2, title: `今つないでいるのは${word}ですか？`, detail: "書き込みモードのキーボードが見つかりました。" }, [{ label: `はい、${word}です`, value: "yes", main: true }, { label: "いいえ", value: "no" }], async () => null);
-      if (answer === "no") device = null;
+  let device = await bootDevice(), drive = false, late = false, sure = false;
+  const silent = new Set<string>(); // boards that did not react to the touch
+  if (!device) show(2, `${word}を書き込みモードにしています`);
+  while (!drive) {
+    if (device) {
+      // Somebody else put this half into its bootloader: make sure which one it is.
+      const answer: string = sure || !isSplit() || item.id ? "yes" : await wait<never, "yes" | "no">({ step: 2, title: `今つないでいるのは${word}ですか？`, detail: "書き込みモードのキーボードが見つかりました。" }, [{ label: `はい、${word}です`, value: "yes", main: true }, { label: "いいえ", value: "no" }], async () => null);
+      if (answer === "yes") break;
+      device = null;
     }
-  } else {
-    show(2, `${word}を書き込みモードにしています`);
-  }
-  let drive = false;
-  while (!device && !drive) {
-    const sent = item.central && !(await bootDevice()) && await askBootloader();
-    const answer = await wait<UsbDevice, "drive" | "again">(sent
+    const cable: UsbDevice | null = await cableKeyboard();
+    const sent: boolean = !late && item.central && !(await bootDevice()) && await askBootloader();
+    const touch = cable && !silent.has(cable.name);
+    const answer: UsbDevice | "drive" | "again" | "touch" | "moved" | "late" = await wait<UsbDevice | "moved", "drive" | "again" | "touch">(sent
       ? { step: 3, title: `${word}にケーブルをさしてください`, detail: "スマホとつなぐと、自動で書き込みます。もうさしてあるときは、そのまま待ってください。" }
-      : { step: 2, title: `${word}を書き込みモードにして、ケーブルでつないでください`, detail: `${flashing.some((f) => f.done) ? "書き終わった手のケーブルを抜きます。" : ""}${bootloaderKey(side)}リセットボタンを素早く2回押します。つながると、自動で書き込みます。` },
-      [...(item.central && !sent ? [{ label: "もう一度、自動で切り替える", value: "again" as const }] : []), { label: "進まないとき：ドライブで書き込む", value: "drive" }], bootDevice);
+      : { step: 2, title: `${word}を書き込みモードにして、ケーブルでつないでください`, detail: `${flashing.some((f) => f.done) && !cable ? "書き終わった手のケーブルを抜きます。" : ""}${late ? "書き込みモードがまだ見つかりません。ケーブルをさして、" : silent.size ? "書き込みモードになりませんでした。このFWは対応していないようです。" : ""}${bootloaderKey(side)}リセットボタンを素早く2回押します。つながると、自動で書き込みます。` },
+      [...(!sent && touch ? [{ label: "リセットを押さずに試す（対応FWだけ）", value: "touch" as const }] : []), ...(item.central && !sent ? [{ label: "もう一度、自動で切り替える", value: "again" as const }] : []), { label: "進まないとき：ドライブで書き込む", value: "drive" }],
+      async () => (await bootDevice()) ?? (!sent && (await cableKeyboard())?.name !== cable?.name ? "moved" : null), sent ? 40 : Infinity);
+    late = answer === "late";
     if (answer === "drive") drive = true;
-    else if (answer !== "again") device = answer;
+    else if (answer === "touch") {
+      show(2, "書き込みモードに切り替えています", "「許可しますか」と出たら、OKを押してください。");
+      const problem = await usb.touch(cable!);
+      if (problem) throw new FlowError(problem);
+      for (let i = 0; i < 30 && !device; i++) { device = await bootDevice(); if (!device) await sleep(400); }
+      if (!device) silent.add(cable!.name);
+    } else if (typeof answer === "object") { device = answer; sure = true; }
+  }
+  if (device && !drive && !isKnownBoard(device)) {
+    const go = await wait<never, "yes">({ step: 3, title: "XIAO nRF52840ではないかもしれません", detail: "つながっているボードの番号に見覚えがありません。nRF52840のボードだと分かっているときだけ続けてください。" }, [{ label: "nRF52840なので続ける", value: "yes" }], async () => null);
+    if (go !== "yes") throw new Cancelled();
   }
   const id = device?.serial && !drive ? await writeSerial(device, item, image, word) : await writeDrive(item, word);
-  flashing = flashing.map((f) => (f.file === item.file ? { ...f, done: true } : f));
+  const seen = await restarted(word);
+  flashing = flashing.map((f) => (f.file === item.file ? { ...f, done: true, seen } : f));
   const job = info.job!;
   setVersion(side, { sha: job.commit ?? "", title: job.title ?? item.file, time: job.time ?? "", checked: false, id: id || info.versions?.[side]?.id });
   if (item.central) { s.versionRead = false; s.running = null; }
@@ -1209,7 +1493,7 @@ async function flash(): Promise<void> {
   }
   setJob(null);
   s.mismatches = null;
-  s.progress = { step: 3, title: "完了", detail: `ケーブルを抜いてください。${item.central || flashing.length > 1 ? "Bluetoothでつながると、ホームで新しい版になったか確かめます。" : ""}`, done: true, choices: [{ label: "ホームに戻る", run: finish, main: true }] };
+  s.progress = { step: 3, title: "完了", detail: `${flashing.every((f) => f.seen) ? "再起動して動き出したのを確認しました。" : "書き込みモードから抜けたのを確認しました。"}ケーブルを抜いてください。${item.central || flashing.length > 1 ? "Bluetoothでつながると、ホームで新しい版になったか確かめます。" : ""}`, done: true, choices: [{ label: "ホームに戻る", run: finish, main: true }] };
   draw();
 }
 
@@ -1236,7 +1520,6 @@ async function writeSerial(device: UsbDevice, item: Flash, image: FirmwareImage,
     if (e instanceof FlowError) throw e;
     throw new FlowError(`書き込みが止まりました。${message(e)}。${word}は書き込みモードのままなので、「もう一度書き込む」でやり直せます。`);
   } finally { await line.close().catch(() => {}); }
-  for (let i = 0; i < 30 && (await usb.list()).some((d) => d.name === device.name); i++) await sleep(500);
   return line.id;
 }
 
@@ -1267,7 +1550,8 @@ const resume = () => run(() => (info.job!.flash?.length ? flash() : info.job!.ru
 (window as any).__aeroguBack = () => {
   if (s.progress) return true;
   if (s.screen.at === "home") return false;
-  go({ at: PARENT[s.screen.at] ?? "home" } as Screen);
+  const from = s.screen.at === "hold" ? s.screen.from : s.screen.at === "tap" && s.screen.target ? "keys" : null;
+  go({ at: from ?? PARENT[s.screen.at] ?? "home" } as Screen);
   return true;
 };
 if (info.job?.flash?.some((f) => typeof f === "string")) info.job.flash = (info.job.flash as unknown as string[]).map((file, i) => ({ file, central: i === 0 && file === info.target?.file }));

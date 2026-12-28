@@ -81,8 +81,16 @@ const SHORT: Record<string, string> = {
   "&trans": "", "&none": "×", "&bootloader": "書込", "&sys_reset": "再起動", "&studio_unlock": "解除", "&mkp MB1": "左", "&mkp MB2": "右", "&mkp MB3": "中", "&mkp LCLK": "左", "&mkp RCLK": "右", "&mkp MCLK": "中", "&bt BT_CLR": "BT消",
 };
 
+/** The keyboard's own behaviors, for wording. */
+export interface Own { taps: Record<string, string[]>; holds: Record<string, string[]> }
+export const NOTHING: Own = { taps: {}, holds: {} };
+export const ownOf = (p: Project): Own => ({
+  taps: Object.fromEntries(p.tapDances().map((t) => [`&${t.label}`, t.steps])),
+  holds: Object.fromEntries(p.holdTaps().filter((h) => h.label !== "mt" && h.label !== "lt").map((h) => [`&${h.label}`, h.bindings])),
+});
+
 /** Full wording. `layers` are the layer names. */
-export function describe(binding: string, layers: string[]): string {
+export function describe(binding: string, layers: string[], own = NOTHING): string {
   if (FIXED[binding]) return FIXED[binding];
   const [head, ...rest] = binding.split(" ");
   const layer = (n: string) => layers[Number(n)] ?? `層${n}`;
@@ -96,14 +104,17 @@ export function describe(binding: string, layers: string[]): string {
     case "&sl": return `次だけ${layer(rest[0])}`;
     case "&sk": return `次だけ${keyName(rest[0])}`;
     case "&bt": return rest[0] === "BT_SEL" ? `BT ${rest[1]}` : rest.join(" ");
-    case "&gesture_l": return `${keyName(rest[1])}、長押しでジェスチャー`;
-    case "&td_q_esc": return "Q、2回でEsc";
-    default: return [head.slice(1), ...rest].join(" ");
+    default:
+      if (own.taps[head]) return own.taps[head].map((b, i) => `${i ? `${i + 1}回で` : ""}${describe(b, layers, { taps: {}, holds: own.holds })}`).join("、");
+      if (own.holds[head]) return `${describe(`${own.holds[head][1]} ${rest[1]}`, layers)}、長押しで${heldName(own.holds[head][0], rest[0], layers)}`;
+      return [head.slice(1), ...rest].join(" ");
   }
 }
 
+const heldName = (hold: string, param: string, layers: string[]) => (hold === "&mouse_gesture" ? "ジェスチャー" : describe(`${hold} ${param}`, layers));
+
 /** Two short lines for a key cap: what it types, and what holding it does. */
-export function cap(binding: string, layers: string[]): { main: string; sub: string } {
+export function cap(binding: string, layers: string[], own = NOTHING): { main: string; sub: string } {
   if (binding in SHORT) return { main: SHORT[binding], sub: "" };
   const [head, a, b] = binding.split(" ");
   const name = (k: string) => {
@@ -115,8 +126,8 @@ export function cap(binding: string, layers: string[]): { main: string; sub: str
   if (head === "&mt") return { main: name(b), sub: keyName(a).replace("右", "") };
   if (head === "&lt") return { main: name(b), sub: layers[Number(a)] ?? a };
   if (head === "&mo" || head === "&to" || head === "&tog" || head === "&sl") return { main: layers[Number(a)] ?? a, sub: "" };
-  if (head === "&gesture_l") return { main: name(b), sub: "動作" };
-  if (head === "&td_q_esc") return { main: "Q", sub: "Esc" };
+  if (own.taps[head]) return { main: cap(own.taps[head][0], layers).main, sub: cap(own.taps[head][1], layers).main };
+  if (own.holds[head]) return { main: cap(`${own.holds[head][1]} ${b}`, layers).main, sub: own.holds[head][0] === "&mouse_gesture" ? "動作" : cap(`${own.holds[head][0]} ${a}`, layers).main };
   if (head === "&bt") return { main: `BT${b ?? ""}`, sub: "" };
   if (head === "&mkp") return { main: FIXED[binding] ?? a, sub: "" };
   return { main: head.slice(1).replace(/_/g, " "), sub: "" };
@@ -125,15 +136,16 @@ export function cap(binding: string, layers: string[]): { main: string; sub: str
 export interface Group { name: string; items: { binding: string; label: string }[]; keys: boolean }
 
 export function groups(p: Project): Group[] {
-  const layers = p.layers().map((l) => l.name);
+  const layers = p.layers().map((l) => l.name), own = ownOf(p), taps = new Set(p.tapDances().map((t) => t.label));
   const keys = (name: string, list: [string, string][]): Group => ({ name, keys: true, items: list.map(([k, label]) => ({ binding: `&kp ${k}`, label })) });
-  const items = (name: string, list: string[]): Group => ({ name, keys: false, items: list.map((b) => ({ binding: b, label: describe(b, layers) })) });
+  const items = (name: string, list: string[]): Group => ({ name, keys: false, items: list.map((b) => ({ binding: b, label: describe(b, layers, own) })) });
   return [
     keys("文字", KEYS.slice(0, 26)), keys("数字", KEYS.slice(26)), keys("記号", SYMBOLS), keys("操作", ACTIONS), keys("修飾", MODIFIERS),
     items("層", layers.flatMap((_, i) => (i ? [`&mo ${i}`, `&tog ${i}`] : [`&to ${i}`]))),
     items("マウス", ["&mkp MB1", "&mkp MB2", "&mkp MB3", "&mkp MB4", "&mkp MB5"]),
     items("BT", [...[0, 1, 2, 3, 4].map((n) => `&bt BT_SEL ${n}`), "&bt BT_NXT", "&bt BT_PRV", "&bt BT_CLR", "&out OUT_TOG"]),
-    items("マクロ", [...p.macros().map((m) => `&${m.label}`), ...p.customBehaviors().map((l) => `&${l}`)]),
+    items("マクロ", [...p.macros().map((m) => `&${m.label}`), ...p.customBehaviors().filter((l) => !taps.has(l)).map((l) => `&${l}`)]),
+    items("ダブルタップ", [...taps].map((l) => `&${l}`)),
     items("その他", ["&trans", "&none", "&caps_word", "&key_repeat", "&studio_unlock", "&bootloader", "&sys_reset"]),
   ].filter((g) => g.items.length);
 }

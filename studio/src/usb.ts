@@ -10,6 +10,10 @@ export const decode = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeA
 
 /** Seeed's, Adafruit's and the shared ID of the Adafruit nRF52 bootloader. */
 export const isBootloader = (d: UsbDevice) => d.vid === 0x2886 || d.vid === 0x239a || (d.vid === 0x16c0 && d.pid === 0x27dd);
+/** Bootloader IDs of nRF52840 boards common in keyboards, from Adafruit_nRF52_Bootloader: XIAO, XIAO Sense, nice!nano. */
+const NRF52840 = ["2886:0044", "2886:0045", "239a:00b3"];
+const hex = (n: number) => n.toString(16).padStart(4, "0");
+export const isKnownBoard = (d: UsbDevice) => NRF52840.includes(`${hex(d.vid)}:${hex(d.pid)}`);
 /** ZMK's own ID: the running keyboard. */
 export const isKeyboard = (d: UsbDevice) => d.vid === 0x1d50 && d.pid === 0x615e;
 
@@ -32,6 +36,9 @@ export class Usb {
       close: async () => { await this.call("usbClose"); },
     };
   }
+
+  /** Asks a running board for its bootloader the Arduino way. Null, or why that was not possible. */
+  async touch(d: UsbDevice): Promise<string | null> { return (await this.call<{ error?: string }>("usbTouch", { name: d.name })).error ?? null; }
 
   /** The same port for Studio messages, while the keyboard is running. */
   async transport(d: UsbDevice): Promise<ByteTransport> {

@@ -1,6 +1,6 @@
 // Everything the app can change, expressed as edits of the keyboard's own
 // source files. A Project holds the files as GitHub has them and as edited.
-import { appendNode, blank, find, indentAt, parse, prop, removeNode, setProp, splice, value, walk, type Node } from "./dts";
+import { appendNode, blank, dropProp, find, indentAt, parse, prop, removeNode, setProp, splice, value, walk, type Node } from "./dts";
 import { HOSTS, SYSTEMS, hostName, hostsProblem, readHosts, writeHosts, type Hosts } from "./hosts";
 import { applyEdits, evaluate, parseBindings, parseKeymap, sourceDefines } from "./keymap";
 
@@ -8,10 +8,24 @@ export interface Files { [path: string]: string }
 export interface Key { x: number; y: number; w: number; h: number; r: number; rx: number; ry: number }
 export interface Combo { id: string; positions: number[]; binding: string }
 export interface Macro { label: string; steps: string[] }
+/** What one key does when pressed once, twice, ... within `term` ms. */
+export interface TapDance { label: string; steps: string[]; term: number }
+/** ZMK's four ways of telling a tap from a hold. */
+export const FLAVORS = ["hold-preferred", "balanced", "tap-preferred", "tap-unless-interrupted"] as const;
+export interface HoldTiming { term: number; quick: number; idle: number; flavor: string }
+export interface HoldTap extends HoldTiming { label: string; bindings: string[] }
+export interface ComboTiming { timeout: number; idle: number; layers: number[] }
+/** ZMK's own: dts/behaviors/mod_tap.dtsi and layer_tap.dtsi. */
+const BUILT_IN: HoldTap[] = [
+  { label: "mt", bindings: ["&kp", "&kp"], term: 200, quick: 0, idle: 0, flavor: "hold-preferred" },
+  { label: "lt", bindings: ["&mo", "&kp"], term: 200, quick: 0, idle: 0, flavor: "tap-preferred" },
+];
 export type Setting =
   | "cpi" | "scroll" | "mouseLayerTime" | "mouseLayer" | "inertia" | "sleep";
 export interface Change { where: string; before: string; after: string }
 
+export const FLAVOR_NAMES: Record<string, string> = { "hold-preferred": "長押し優先", balanced: "バランス", "tap-preferred": "タップ優先", "tap-unless-interrupted": "割り込みだけ長押し" };
+export const holdName = (label: string) => ({ mt: "修飾キーの長押し", lt: "層の長押し", gesture_l: "ジェスチャーの長押し" } as Record<string, string>)[label] ?? label;
 const tidy = (s: string) => s.replace(/\s+/g, " ").trim();
 const OFF = "aerogu-app-off:";
 
@@ -152,6 +166,109 @@ export class Project {
   removeMacro(label: string) {
     if (this.uses(label)) throw new Error("キーやコンボで使っているので消せません");
     this.keymap = removeNode(this.keymap, find(this.keymap, "zmk,behavior-macro").find((n) => n.label === label)!);
+  }
+
+  // --- double tap -----------------------------------------------------------
+  private tapNode(label: string): Node { return find(this.keymap, "zmk,behavior-tap-dance").find((n) => n.label === label)!; }
+
+  tapDances(): TapDance[] {
+    return find(this.keymap, "zmk,behavior-tap-dance").filter((n) => n.label && prop(n, "bindings")).map((n) => ({
+      label: n.label!,
+      steps: parseBindings(...this.span(n)).map((b) => tidy(b.text)),
+      term: this.number(this.keymap, n, "tapping-term-ms") ?? 200,
+    }));
+  }
+
+  private number(text: string, n: Node, name: string): number | undefined {
+    const v = value(text, n, name);
+    return v === undefined ? undefined : evaluate(v.replace(/[<>]/g, " "), sourceDefines(this.keymap)) ?? undefined;
+  }
+
+  setTapDance(label: string | null, steps: string[], term: number): string {
+    if (steps.length < 2) throw new Error("1回と2回の両方を選んでください");
+    for (const s of steps) {
+      this.check(s);
+      if (this.tapDances().some((t) => s === `&${t.label}`)) throw new Error("ダブルタップの中に、別のダブルタップは入れられません");
+    }
+    if (!(term >= 50 && term <= 1000)) throw new Error("待ち時間が正しくありません");
+    const text = steps.map((s) => `<${s}>`).join(", ");
+    if (label !== null) {
+      const now = this.tapDances().find((t) => t.label === label)!;
+      if (now.steps.join() !== steps.join()) this.keymap = setProp(this.keymap, this.tapNode(label), "bindings", text);
+      if (now.term !== term) this.keymap = setProp(this.keymap, this.tapNode(label), "tapping-term-ms", `<${term}>`);
+      return label;
+    }
+    const same = this.tapDances().find((t) => t.term === term && t.steps.join() === steps.join());
+    if (same) return same.label;
+    const id = this.freeName("app_tap");
+    const lines = [`${id}: ${id} {`, '    compatible = "zmk,behavior-tap-dance";', "    #binding-cells = <0>;", `    tapping-term-ms = <${term}>;`, `    bindings = ${text};`, "};"];
+    const parent = parse(this.keymap).children.flatMap((c) => c.children).find((c) => c.name === "behaviors");
+    if (parent) this.keymap = appendNode(this.keymap, parent, ["", ...lines].slice(parent.children.length ? 0 : 1));
+    else this.newSection("behaviors", lines);
+    return id;
+  }
+
+  removeTapDance(label: string) {
+    if (this.uses(label)) throw new Error("キーやコンボで使っているので消せません");
+    this.keymap = removeNode(this.keymap, this.tapNode(label));
+  }
+
+  // --- hold and tap ---------------------------------------------------------
+  /** `&mt { ... }` or the node of one's own. The last one counts. */
+  private holdNode(label: string): Node | undefined {
+    return find(this.keymap, "zmk,behavior-hold-tap").find((n) => n.label === label) ?? parse(this.keymap).children.filter((n) => n.name === `&${label}`).pop();
+  }
+
+  holdTaps(): HoldTap[] {
+    const own = find(this.keymap, "zmk,behavior-hold-tap").filter((n) => n.label && prop(n, "bindings"))
+      .map((n) => ({ label: n.label!, bindings: parseBindings(...this.span(n)).map((b) => tidy(b.text)), term: 200, quick: 0, idle: 0, flavor: "hold-preferred" }));
+    return [...BUILT_IN, ...own].map((h) => {
+      const n = this.holdNode(h.label);
+      if (!n) return h;
+      const number = (name: string, before: number) => Math.max(0, this.number(this.keymap, n, name) ?? before);
+      return { ...h, term: number("tapping-term-ms", h.term), quick: number("quick-tap-ms", h.quick), idle: number("require-prior-idle-ms", h.idle), flavor: value(this.keymap, n, "flavor")?.replace(/"/g, "") ?? h.flavor };
+    });
+  }
+
+  setHoldTap(label: string, t: HoldTiming) {
+    if (!(FLAVORS as readonly string[]).includes(t.flavor)) throw new Error("判定のしかたが正しくありません");
+    if (![t.term, t.quick, t.idle].every((n) => Number.isInteger(n) && n >= 0 && n <= 2000) || t.term < 50) throw new Error("時間が正しくありません");
+    const now = this.holdTaps().find((h) => h.label === label)!;
+    const props: [string, string][] = [];
+    if (t.term !== now.term) props.push(["tapping-term-ms", `<${t.term}>`]);
+    if (t.quick !== now.quick) props.push(["quick-tap-ms", `<${t.quick}>`]);
+    if (t.idle !== now.idle) props.push(["require-prior-idle-ms", `<${t.idle}>`]);
+    if (t.flavor !== now.flavor) props.push(["flavor", `"${t.flavor}"`]);
+    if (!props.length) return;
+    if (!this.holdNode(label)) {
+      // The root node with the keymap in it: an override has to stand outside.
+      const at = parse(this.keymap).children.find((n) => [...walk(n)].some((c) => value(this.keymap, c, "compatible") === '"zmk,keymap"'))!.start;
+      this.keymap = splice(this.keymap, at, at, `&${label} {\n};\n\n`);
+    }
+    for (const [name, text] of props) this.keymap = setProp(this.keymap, this.holdNode(label)!, name, text);
+    // Back to how it was: leaves nothing of this behind.
+    const added = !this.original.holdNode(label);
+    const before = this.original.holdTaps().find((h) => h.label === label);
+    if (added && JSON.stringify(before) === JSON.stringify(this.holdTaps().find((h) => h.label === label))) this.keymap = removeNode(this.keymap, this.holdNode(label)!);
+  }
+
+  // --- combo timing -----------------------------------------------------------
+  comboTiming(id: string): ComboTiming {
+    const n = this.comboNode()!.children.find((c) => c.name === id)!;
+    const layers = value(this.keymap, n, "layers")?.replace(/[<>]/g, " ").trim().split(/\s+/).filter(Boolean).map((t) => evaluate(t, sourceDefines(this.keymap)) ?? -1);
+    return { timeout: this.number(this.keymap, n, "timeout-ms") ?? 50, idle: Math.max(0, this.number(this.keymap, n, "require-prior-idle-ms") ?? 0), layers: (layers ?? []).filter((l) => l >= 0) };
+  }
+
+  /** No layers: works on all of them. */
+  setComboTiming(id: string, t: ComboTiming) {
+    if (![t.timeout, t.idle].every((n) => Number.isInteger(n) && n >= 0 && n <= 2000) || t.timeout < 10) throw new Error("時間が正しくありません");
+    const node = () => this.comboNode()!.children.find((c) => c.name === id)!;
+    const now = this.comboTiming(id);
+    if (t.timeout !== now.timeout) this.keymap = setProp(this.keymap, node(), "timeout-ms", `<${t.timeout}>`);
+    if (t.idle !== now.idle) this.keymap = setProp(this.keymap, node(), "require-prior-idle-ms", `<${t.idle}>`);
+    if (t.layers.join() === now.layers.join()) return;
+    if (t.layers.length) this.keymap = setProp(this.keymap, node(), "layers", `<${t.layers.join(" ")}>`);
+    else this.keymap = dropProp(this.keymap, node(), "layers");
   }
 
   /** Behaviors defined in this keymap that take no parameters. */
@@ -306,6 +423,16 @@ export class Project {
     };
     compare("コンボ", old.combos(), this.combos(), (c) => c.id, (c) => `${c.positions.map(key).join(" + ")}で${label(c.binding)}`);
     compare("マクロ", old.macros(), this.macros(), (m) => m.label, (m) => `${m.label}（${m.steps.filter((s) => !s.startsWith("&macro_")).map(label).join("、")}）`);
+    compare("ダブルタップ", old.tapDances(), this.tapDances(), (t) => t.label, (t) => `${label(`&${t.label}`)}（${t.term / 1000}秒以内）`);
+    const flavors: Record<string, string> = FLAVOR_NAMES;
+    compare("長押しの判定", old.holdTaps(), this.holdTaps(), (h) => h.label, (h) => `${holdName(h.label)}、${h.term / 1000}秒、${flavors[h.flavor] ?? h.flavor}、連打${h.quick / 1000}秒、直前の入力から${h.idle / 1000}秒`);
+    const layerNames = this.layers().map((l) => l.name);
+    for (const c of this.combos()) {
+      if (!old.combos().some((o) => o.id === c.id)) continue;
+      const show = (t: ComboTiming) => `${t.timeout / 1000}秒以内、直前の入力から${t.idle / 1000}秒、${t.layers.length ? t.layers.map((l) => layerNames[l] ?? l).join("・") : "すべての層"}`;
+      const a = show(old.comboTiming(c.id)), b = show(this.comboTiming(c.id));
+      if (a !== b) list.push({ where: `コンボ（${c.positions.map(key).join(" + ")}）の効き方`, before: a, after: b });
+    }
     const directions: Record<string, string> = { GESTURE_UP: "上", GESTURE_DOWN: "下", GESTURE_LEFT: "左", GESTURE_RIGHT: "右" };
     compare("ジェスチャー", old.gestures(), this.gestures(), (g) => g.pattern, (g) => `${directions[g.pattern] ?? g.pattern}で${label(g.binding)}`);
     const names: [Setting, string, (n: number) => string][] = [

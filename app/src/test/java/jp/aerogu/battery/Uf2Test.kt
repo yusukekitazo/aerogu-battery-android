@@ -23,6 +23,21 @@ class Uf2Test {
     @Test fun acceptsAnApplication() = assertNull(Uf2.check(uf2()))
 
     @Test
+    fun comparesTheFileWithTheBoard() {
+        val info = { model: String, id: String, sd: String ->
+            "UF2 Bootloader 0.6.1 lib/nrfx (v2.0.0)\r\nModel: $model\r\nBoard-ID: $id\r\nDate: Nov 12 2021\r\n$sd"
+        }
+        val xiao = info("Seeed XIAO nRF52840", "nRF52840-SeeedXiao-v1", "SoftDevice: S140 7.3.0\r\n")
+        assertNull(Uf2.boardProblem(xiao, uf2()))
+        assertNotNull("SoftDevice 6 file on 7", Uf2.boardProblem(xiao, uf2(start = 0x26000)))
+        assertNull(Uf2.boardProblem(info("nice!nano", "nRF52840-nicenano", "SoftDevice: S140 version 6.1.1\r\n"), uf2(start = 0x26000)))
+        assertNull(Uf2.boardProblem(info("Seeed XIAO nRF52840", "nRF52840-SeeedXiaoSense-v1", ""), uf2()))
+        // Used to pass because of its name.
+        assertNotNull(Uf2.boardProblem(info("Seeeduino XIAO", "SAMD21G18A-XIAO-v0", ""), uf2()))
+        assertNotNull(Uf2.boardProblem(info("Raspberry Pi RP2", "RPI-RP2", ""), uf2()))
+    }
+
+    @Test
     fun refusesEverythingElse() {
         assertNotNull(Uf2.check(ByteArray(0)))
         assertNotNull(Uf2.check(ByteArray(512)))
