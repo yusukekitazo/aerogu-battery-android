@@ -15,7 +15,8 @@ export interface DeviceLayer { id: number; name: string; def: DeviceBinding[]; c
 export interface DeviceKeymap { device: string; address?: string; layers: DeviceLayer[]; behaviors: DeviceBehavior[] }
 
 export interface SourceBinding { start: number; end: number; text: string; label: string; params: string[] }
-export interface SourceLayer { name: string; bindings: SourceBinding[] }
+/** `id`: the node's own name, which stays when the layer is renamed. */
+export interface SourceLayer { id: string; name: string; bindings: SourceBinding[] }
 
 export const CONSTANTS = constants as Record<string, number>;
 const MODS: Record<string, number> = { LC: 0x01, LS: 0x02, LA: 0x04, LG: 0x08, RC: 0x10, RS: 0x20, RA: 0x40, RG: 0x80 };
@@ -93,7 +94,7 @@ export function parseKeymap(source: string): SourceLayer[] {
     if (!found) continue;
     const start = bodyOpen + found.index + found[0].indexOf("<");
     const name = /(?:display-name|label)\s*=\s*"([^"]*)"/.exec(body)?.[1] ?? m[1];
-    layers.push({ name, bindings: parseBindings(text, start, start + found[1].length) });
+    layers.push({ id: m[1], name, bindings: parseBindings(text, start, start + found[1].length) });
   }
   return layers;
 }

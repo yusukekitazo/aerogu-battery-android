@@ -1,5 +1,5 @@
 // What a key can do, in words, and how that is written in a keymap.
-import type { Project } from "./model";
+import { GONE, type Project } from "./model";
 
 const KEYS: [string, string][] = [
   ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((c): [string, string] => [c, c]),
@@ -93,7 +93,7 @@ export const ownOf = (p: Project): Own => ({
 export function describe(binding: string, layers: string[], own = NOTHING): string {
   if (FIXED[binding]) return FIXED[binding];
   const [head, ...rest] = binding.split(" ");
-  const layer = (n: string) => layers[Number(n)] ?? `層${n}`;
+  const layer = (n: string) => layers[Number(n)] ?? (Number(n) === GONE ? "消した層" : `層${n}`);
   switch (head) {
     case "&kp": return keyName(rest[0]);
     case "&mt": return `${keyName(rest[1])}、長押しで${keyName(rest[0])}`;

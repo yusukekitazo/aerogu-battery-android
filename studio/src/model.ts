@@ -53,6 +53,8 @@ export const FLAVOR_NAMES: Record<string, string> = { "hold-preferred": "長押�
 export const holdName = (label: string) => ({ mt: "修飾キーの長押し", lt: "層の長押し", gesture_l: "ジェスチャーの長押し" } as Record<string, string>)[label] ?? label;
 const tidy = (s: string) => s.replace(/\s+/g, " ").trim();
 const OFF = "aerogu-app-off:";
+/** The number of a layer that is no more, only ever in what is compared with. */
+export const GONE = 99;
 
 export class Project {
   files: Files;
@@ -70,6 +72,125 @@ export class Project {
   layers(): { name: string; bindings: string[] }[] {
     return parseKeymap(this.keymap).map((l) => ({ name: l.name, bindings: l.bindings.map((b) => tidy(b.text)) }));
   }
+
+  // --- adding and removing layers ---------------------------------------------
+  /** The layers' own node names, in order. */
+  layerIds(): string[] { return parseKeymap(this.keymap).map((l) => l.id); }
+
+  private layerNode(id: string): Node { return find(this.keymap, "zmk,keymap")[0].children.find((n) => n.name === id)!; }
+
+  private layerName(name: string): string {
+    const n = tidy(name);
+    if (!n || n.length > 20 || /["\\<>{};/*&]/.test(n)) throw new Error("層の名前は、記号を使わず20文字以内にしてください");
+    return n;
+  }
+
+  /** On top of the others, so that no number changes. Every key falls through. */
+  addLayer(name: string): number {
+    const layers = parseKeymap(this.keymap), text = blank(this.keymap), shown = this.layerName(name);
+    if (layers.length >= 32) throw new Error("層は32までです");
+    if (layers.some((l) => l.name === shown)) throw new Error("同じ名前の層があります");
+    const like = this.layerNode(layers[0].id), p = prop(like, "bindings")!;
+    let keys = text.slice(p.valueStart, p.valueEnd).replace(/^<\s*|\s*>$/g, "");
+    const from = text.indexOf(keys, p.valueStart);
+    for (const b of [...layers[0].bindings].reverse()) keys = splice(keys, b.start - from, b.end - from, "&trans".padEnd(b.end - b.start));
+    const lines = [`${this.freeName("app_layer")} {`, `    display-name = "${shown}";`, "    bindings = <", ...keys.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => `        ${l}`), "    >;", "};"];
+    this.keymap = appendNode(this.keymap, find(this.keymap, "zmk,keymap")[0], ["", ...lines]);
+    return layers.length;
+  }
+
+  renameLayer(index: number, name: string) {
+    const layers = parseKeymap(this.keymap), shown = this.layerName(name);
+    if (layers.some((l, i) => i !== index && l.name === shown)) throw new Error("同じ名前の層があります");
+    const node = this.layerNode(layers[index].id);
+    this.keymap = setProp(this.keymap, node, prop(node, "label") && !prop(node, "display-name") ? "label" : "display-name", `"${shown}"`);
+  }
+
+  /**
+   * Every place that holds the number of a layer. `list`: one of several numbers,
+   * the others may stay without it.
+   */
+  private layerRefs(): { path: string; start: number; end: number; text: string; owner: string; what: "key" | "combo" | "ball" | "other"; list: boolean }[] {
+    const takes = new Set(["mo", "to", "tog", "sl", "lt"]);
+    // A hold-tap of one's own hands its first number to the first behavior.
+    const second = new Set<string>();
+    for (const h of this.holdTaps()) {
+      if (takes.has(h.bindings[0]?.slice(1))) takes.add(h.label);
+      if (["mo", "to", "tog", "sl"].includes(h.bindings[1]?.slice(1))) second.add(h.label);
+    }
+    const ids = new Set(this.layerIds());
+    return this.paths(/\.(overlay|dtsi|keymap)$/).flatMap((path) => {
+      const text = blank(this.files[path]);
+      return [...walk(parse(this.files[path]))].flatMap((n) => n.props.flatMap((p) => {
+        const found: { at: number; text: string; list: boolean }[] = [], body = text.slice(p.valueStart, p.valueEnd);
+        const layer = path === this.keymapPath && ids.has(n.name);
+        if (p.name === "bindings") {
+          for (const b of parseBindings(text, p.valueStart, p.valueEnd)) {
+            const params = [...text.slice(b.start, b.end).matchAll(/\s([^\s]+)/g)].map((m) => ({ at: b.start + m.index! + m[0].length - m[1].length, text: m[1], list: false }));
+            if (takes.has(b.label) && params[0]) found.push(params[0]);
+            if (second.has(b.label) && params[1]) found.push(params[1]);
+          }
+        } else if (/^(layers|if-layers|then-layer|layer|temp-layer)$/.test(p.name)) {
+          for (const m of body.matchAll(/[^\s<>,]+/g)) found.push({ at: p.valueStart + m.index!, text: m[0], list: p.name === "layers" });
+        } else if (p.name === "input-processors") {
+          for (const m of body.matchAll(/&zip_temp_layer\s+(\w+)/g)) found.push({ at: p.valueStart + m.index! + m[0].length - m[1].length, text: m[1], list: false });
+        } else if (p.name === "active-layers" && !/^<\s*0\s*>$/.test(body)) found.push({ at: p.valueStart, text: body, list: false });
+        const combo = path === this.keymapPath && !!this.comboNode()?.children.some((c) => c.start === n.start);
+        return found.map((f) => ({ path, start: f.at, end: f.at + f.text.length, text: f.text, owner: n.name, what: layer ? "key" as const : combo ? "combo" as const : p.name === "input-processors" || n.props.some((x) => x.name === "input-processors") || p.name === "layer" ? "ball" as const : "other" as const, list: f.list }));
+      }));
+    });
+  }
+
+  /** Why a layer cannot go, in words, or null. */
+  layerProblem(index: number): string | null {
+    const layers = parseKeymap(this.keymap), id = layers[index].id;
+    if (!index) return "一番下の層は消せません";
+    if (layers[index].bindings.some((b) => ["bootloader", "studio_unlock"].includes(b.label))) return "書き込みモードかロック解除のキーがある層なので消せません";
+    const refs = this.layerRefs().filter((r) => r.owner !== id);
+    if (refs.some((r) => !/^\d+$/.test(r.text))) return "このキーボードは層を番号ではなく名前で書いているので、アプリでは消せません";
+    const mine = refs.filter((r) => Number(r.text) === index);
+    if (mine.some((r) => r.what === "ball")) return "トラックボール（マウスかスクロール）が使う層なので消せません";
+    const name = (o: string) => layers.find((l) => l.id === o)?.name ?? o;
+    const keys = [...new Set(mine.filter((r) => r.what === "key").map((r) => name(r.owner)))];
+    if (keys.length) return `「${keys.join("」「")}」の層に、この層へ移るキーがあります。先にそのキーを変えてください`;
+    if (mine.some((r) => r.what === "combo" && !r.list)) return "この層へ移るコンボがあります。先にコンボを変えてください";
+    if (mine.some((r) => r.list && refs.filter((x) => x.path === r.path && x.owner === r.owner && x.list).length < 2)) return "この層だけで使うコンボがあります。先にコンボを変えてください";
+    const rest = mine.filter((r) => !r.list && r.what !== "key" && r.what !== "combo");
+    return rest.length ? `「${rest[0].owner}」がこの層を使っています。先にそちらを変えてください` : null;
+  }
+
+  removeLayer(index: number) {
+    const problem = this.layerProblem(index);
+    if (problem) throw new Error(problem);
+    this.dropLayer(index);
+  }
+
+  /** Every higher number goes down by one. What still pointed here points nowhere. */
+  private dropLayer(index: number) {
+    const id = this.layerIds()[index];
+    for (const r of this.layerRefs().filter((x) => /^\d+$/.test(x.text)).sort((a, b) => b.start - a.start)) {
+      const n = Number(r.text);
+      if (n < index) continue;
+      const gone = n === index && r.list;
+      const start = gone && /\s/.test(this.files[r.path][r.start - 1]) ? r.start - 1 : r.start;
+      this.files[r.path] = splice(this.files[r.path], start, r.end, gone ? "" : String(n > index ? n - 1 : GONE));
+    }
+    this.keymap = removeNode(this.keymap, this.layerNode(id));
+    const top = this.layerIds().length - 1;
+    for (const path of this.paths(/\.conf$/)) {
+      const max = /^\s*CONFIG_ZMK_DEFAULT_LAYER_MAX_INDEX=(\d+)/m.exec(this.files[path])?.[1];
+      if (max && Number(max) > top) this.files[path] = setConf(this.files[path], { CONFIG_ZMK_DEFAULT_LAYER_MAX_INDEX: String(top) });
+    }
+  }
+
+  /** What GitHub has, but with the numbers of today: for comparing. */
+  baseline(): Project {
+    const old = this.original, now = this.layerIds();
+    for (let i = old.layerIds().length - 1; i > 0; i--) if (!now.includes(old.layerIds()[i])) old.dropLayer(i);
+    return old;
+  }
+  /** Layers were added or removed since GitHub's version. */
+  get layersMoved(): boolean { return this.layerIds().join() !== this.original.layerIds().join(); }
 
   setKey(layer: number, position: number, binding: string) {
     this.check(binding);
@@ -508,9 +629,15 @@ export class Project {
 
   // --- summary --------------------------------------------------------------
   changes(place: (position: number) => string, label: (binding: string) => string, key = place): Change[] {
-    const old = this.original, list: Change[] = [];
-    const before = old.layers();
+    const old = this.baseline(), list: Change[] = [];
+    const before = old.layers(), ids = this.layerIds(), known = this.original.layerIds();
+    this.original.layers().forEach((l, i) => { if (!ids.includes(known[i])) list.push({ where: "層を削除", before: l.name, after: "なし" }); });
+    this.layers().forEach((l, i) => {
+      if (!known.includes(ids[i])) list.push({ where: "層を追加", before: "なし", after: l.name });
+      else if (before[i].name !== l.name) list.push({ where: "層の名前", before: before[i].name, after: l.name });
+    });
     this.layers().forEach((l, i) => l.bindings.forEach((b, p) => {
+      if (!before[i]) { if (b !== "&trans") list.push({ where: `${l.name}、${place(p)}`, before: label("&trans"), after: label(b) }); return; }
       if (b !== before[i].bindings[p]) list.push({ where: `${l.name}、${place(p)}`, before: label(before[i].bindings[p]), after: label(b) });
     }));
     const compare = <T>(kind: string, a: T[], b: T[], id: (t: T) => string, show: (t: T) => string) => {

@@ -198,3 +198,63 @@ for (const name of ["aerogu34", "aerogu38", "aerogu_cs", "mona2"]) test(`${name}
   }
   if (name !== "mona2") { assert.equal(n, keys.length); assert.deepEqual(p.dirty, []); }
 });
+
+/** Bindings with the names of the layers in place of their numbers. */
+const meaning = (p: Project) => { const l = p.layers(); return Object.fromEntries(l.map((x) => [x.name, x.bindings.map((b) => b.replace(/^(&(?:mo|to|tog|sl|lt|lt_to_layer_0)) (\d+)/, (_, h, n) => `${h} ${l[n]?.name}`))])); };
+
+for (const name of ["aerogu34", "aerogu38", "aerogu_cs", "mona2"]) test(`${name}: layers are added, renamed and removed`, () => {
+  const p = load(name), before = p.layers(), size = before[0].bindings.length;
+  const at = p.addLayer("ゲーム");
+  assert.equal(at, before.length);
+  assert.deepEqual(p.layers().slice(0, -1), before, "the others stay as they are");
+  assert.deepEqual(p.layers()[at], { name: "ゲーム", bindings: Array(size).fill("&trans") });
+  assert.deepEqual(p.changes(String, (b) => b), [{ where: "層を追加", before: "なし", after: "ゲーム" }]);
+  assert.throws(() => p.addLayer("ゲーム"));
+  assert.throws(() => p.addLayer('x"; evil'));
+  assert.throws(() => p.addLayer("  "));
+  p.setKey(0, 0, `&mo ${at}`);
+  assert.match(p.layerProblem(at)!, /この層へ移るキー/);
+  p.setKey(0, 0, before[0].bindings[0]);
+  p.renameLayer(at, "絵");
+  assert.equal(p.layers()[at].name, "絵");
+  p.removeLayer(at);
+  assert.deepEqual(p.layers(), before);
+  assert.deepEqual(p.changes(String, (b) => b), []);
+  assert.ok(p.layerProblem(0));
+
+  for (let i = 1; i < before.length; i++) {
+    const q = load(name);
+    // Take away what leads there, as the user would.
+    q.layers().forEach((l, n) => l.bindings.forEach((b, k) => { if (n !== i && new RegExp(`^&\\w+ ${i}( |$)`).test(b) && !/^&(kp|mt|bt|mkp|gesture_l)/.test(b)) q.setKey(n, k, "&kp A"); }));
+    for (const c of q.combos()) if (c.binding === `&mo ${i}`) q.setCombo(c.id, c.positions, "&kp A");
+    if (q.layerProblem(i)) { assert.throws(() => q.removeLayer(i)); continue; }
+    const was = meaning(q);
+    delete was[before[i].name];
+    const listed = q.changes(String, (b) => b).length;
+    q.removeLayer(i);
+    assert.deepEqual(meaning(q), was, `without ${before[i].name} every key still leads to the same layer`);
+    const told = q.changes(String, (b) => b);
+    assert.ok(told.some((c) => c.where === "層を削除" && c.before === before[i].name));
+    assert.ok(told.length <= listed + 1, "changed numbers are not told as changes: " + JSON.stringify(told));
+  }
+});
+
+test("aerogu34: the ball and the combos follow when a layer below them goes", () => {
+  const p = load("aerogu34"), names = p.layers().map((l) => l.name);
+  assert.match(p.layerProblem(1)!, /トラックボール/);
+  assert.match(p.layerProblem(5)!, /トラックボール/);
+  assert.match(p.layerProblem(6)!, /書き込みモード/);
+  assert.match(p.layerProblem(2)!, /「Default」の層に/);
+  p.setKey(0, 30, "&kp SPACE");
+  p.setComboTiming("tab", { ...p.comboTiming("tab"), layers: [0, 2, 3] });
+  p.removeLayer(2);
+  assert.deepEqual(p.layers().map((l) => l.name), names.filter((_, i) => i !== 2));
+  assert.deepEqual(p.combos().filter((c) => c.binding.startsWith("&mo")).map((c) => c.binding), ["&mo 5", "&mo 4"]);
+  assert.deepEqual(p.comboTiming("tab").layers, [0, 2]);
+  const o = p.files["aerogu34_right.overlay"];
+  assert.match(o, /layer = <4>;/);
+  assert.match(o, /layers = <4>;/);
+  assert.match(o, /&zip_temp_layer 1 1000/);
+  assert.equal(p.needsBothHalves, false);
+  assert.deepEqual(p.changes(String, (b) => b).map((c) => c.where), ["層を削除", "Default、30", "コンボ（27 + 28）の効き方"]);
+});

@@ -63,6 +63,7 @@ interface Info {
 }
 type Screen =
   | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" | "hosts" | "health" | "switches" }
+  | { at: "layers"; pick: number | null; name: string }
   | { at: "hostname"; index: number }
   | { at: "update"; build: Build; halves: Halves; clean: boolean }
   | { at: "combo"; id: string | null; positions: number[]; binding: string | null; timing: ComboTiming }
@@ -138,7 +139,7 @@ const NAV: [Screen["at"], string, string][] = [
   ["combos", "コンボ", '<rect x="3" y="5" width="7" height="7" rx="2"/><rect x="14" y="5" width="7" height="7" rx="2"/><path d="M6.500 16v1.500a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V16"/>'],
   ["ball", "ボール", '<circle cx="12" cy="12" r="8"/><circle cx="9.500" cy="9.500" r="1.500"/>'],
 ];
-const PARENT: Partial<Record<Screen["at"], Screen["at"]>> = { switches: "health", tap: "combos", hold: "combos", combo: "combos", macro: "combos", gesture: "ball", hostname: "hosts", pairings: "hosts" };
+const PARENT: Partial<Record<Screen["at"], Screen["at"]>> = { layers: "keys", switches: "health", tap: "combos", hold: "combos", combo: "combos", macro: "combos", gesture: "ball", hostname: "hosts", pairings: "hosts" };
 const hasBall = () => !!project && (project.get("cpi") !== undefined || project.gestures().length > 0);
 
 let lastAt = "", awake = false;
@@ -317,7 +318,7 @@ function persist() {
 const changes = (): Change[] => (project ? project.changes(place, say, keyLabel) : []);
 
 async function tryKey(layer: number, position: number) {
-  if (!live?.open) return;
+  if (!live?.open || project!.layersMoved) return;
   try {
     const ok = await live.tryKey(layer, position, project!.layers()[layer].bindings[position], project!.files[info.target!.path]);
     s.liveNote = ok ? "" : "これは、FWに反映したあとに使えます。";
@@ -339,7 +340,8 @@ async function startLive() {
     const base = new Project(mine.base, info.target!.path);
     s.mismatches = await next.load(mine.base[info.target!.path]);
     const before = base.layers();
-    for (const [i, l] of mine.layers().entries()) for (const [k, b] of l.bindings.entries()) if (b !== before[i].bindings[k]) await next.tryKey(i, k, b, mine.files[info.target!.path]);
+    // The keyboard still has the old layers: the numbers would not fit.
+    if (!mine.layersMoved) for (const [i, l] of mine.layers().entries()) for (const [k, b] of l.bindings.entries()) if (b !== before[i].bindings[k]) await next.tryKey(i, k, b, mine.files[info.target!.path]);
     s.live = "on";
   } catch (e) {
     // Leaving the screen closes the link on purpose; that is not a failure.
@@ -766,23 +768,49 @@ const views: Record<Screen["at"], () => Child[]> = {
     if (!project) return needProject("キー");
     const layers = project.layers();
     s.layer = Math.min(s.layer, layers.length - 1);
-    const base = new Project(project.base, info.target!.path).layers();
-    const now = layers[s.layer].bindings, was = base[s.layer].bindings;
+    const base = project.baseline().layers();
+    const now = layers[s.layer].bindings, was = base[s.layer]?.bindings ?? now.map(() => "&trans");
     const binding = now[s.key];
     const n = changes().length;
     const state = { off: "", connecting: "キーボードにつないでいます", on: "選ぶとすぐ試し打ちできます", failed: `試し打ちはできません：${s.liveNote}` }[s.live];
+    const moved = project.layersMoved && s.live !== "failed" ? "層を足したり消したりしたので、試し打ちはFWに反映したあとにできます。" : "";
     return [
       top("Keymap", "キー", n > 0 && btn(`反映する（${n}）`, () => go({ at: "review" }), "primary")),
       div("seg", layers.map((l, i) => btn(l.name, () => { s.layer = i; draw(); }, "", { "aria-pressed": i === s.layer }))),
+      btn("層を足す・消す・名前を変える", () => { s.error = ""; go({ at: "layers", pick: null, name: "" }); }),
       div("case keys", board(compact(allKeys()), "", (i) => capView(now[i], `${now[i] !== was[i] ? "edited" : ""} ${i === s.key ? "on" : ""}`, i, () => { s.key = i; draw(); }), 3)),
       s.live === "failed"
         ? div("card-head", p(state, "notice"), btn("つなぎ直す", () => { s.live = "off"; void startLive(); }, "ghost"))
-        : p(s.liveNote || state, s.liveNote ? "notice" : "note"),
+        : p(moved || s.liveNote || state, s.liveNote && !moved ? "notice" : "note"),
       div("card",
         div("card-head", el("h2", null, say(binding), chip(place(s.key))), binding !== was[s.key] && btn("元に戻す", () => { if (edit(() => project!.setKey(s.layer, s.key, was[s.key]))) void tryKey(s.layer, s.key); }, "ghost")),
         s.error && p(s.error, "notice bad"),
         picker(binding, (b) => { if (edit(() => project!.setKey(s.layer, s.key, b))) void tryKey(s.layer, s.key); }),
         ...more(binding)),
+    ];
+  },
+  layers() {
+    const v = s.screen as Extract<Screen, { at: "layers" }>, layers = project!.layers();
+    const input = (placeholder: string) => el("input", { className: "field", value: v.name, placeholder, maxLength: 20, "aria-label": "層の名前", oninput: (e: Event) => { v.name = (e.target as HTMLInputElement).value; } });
+    const show = (pick: number | null) => { s.error = ""; go({ at: "layers", pick, name: pick === null ? "" : layers[pick].name }); };
+    if (v.pick !== null) {
+      const i = v.pick, problem = project!.layerProblem(i);
+      return [
+        back({ at: "layers", pick: null, name: "" }, layers[i].name),
+        s.error && p(s.error, "notice bad"),
+        div("card", el("h2", null, "名前"), input("名前"), btn("名前を変える", () => { if (edit(() => project!.renameLayer(i, v.name))) show(null); }, "wide primary")),
+        div("card", el("h2", null, "この層を消す"), p(problem ?? "この層のキーの割り当ても消えます。後ろの層の番号は、使っているキーやコンボごと自動で詰めます。FWに反映するまでは、反映の画面の「変更を全部取り消す」で戻せます。", "note"),
+          !problem && btn(`「${layers[i].name}」を消す`, () => { if (edit(() => project!.removeLayer(i))) { s.layer = 0; show(null); } }, "wide")),
+      ];
+    }
+    return [
+      back({ at: "keys" }, "層"),
+      s.error && p(s.error, "notice bad"),
+      div("card", div("list", layers.map((l, i) => row(`${i}　${l.name}`, i ? "" : "はじめの層", () => show(i))))),
+      div("card", el("h2", null, "層を足す"), input("新しい層の名前"), btn("足す", () => {
+        let at = 0;
+        if (edit(() => { at = project!.addLayer(v.name); })) { s.layer = at; s.key = 0; go({ at: "keys" }); }
+      }, "wide primary"), p("一番上に足します。はじめは全部のキーが「下の層と同じ」です。この層へ移るキーは、別の層のキーで「層」から選びます。", "note")),
     ];
   },
   combos() {
@@ -986,7 +1014,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     ];
   },
   stored() {
-    const names = layerNames();
+    const names = new Project(project!.base, info.target!.path).layers().map((l) => l.name);
     return [
       back({ at: "home" }, "本体に残った設定"),
       p("以前にキーボード本体へ保存した割り当て、またはGitHubより古いFWの割り当てです。本体に保存したものは、新しいFWを書き込んでもそちらが優先されます。"),
@@ -1561,6 +1589,7 @@ const resume = () => run(() => (info.job!.flash?.length ? flash() : info.job!.ru
 (window as any).__aeroguBack = () => {
   if (s.progress) return true;
   if (s.screen.at === "home") return false;
+  if (s.screen.at === "layers" && s.screen.pick !== null) { s.error = ""; go({ at: "layers", pick: null, name: "" }); return true; }
   const from = s.screen.at === "hold" ? s.screen.from : s.screen.at === "tap" && s.screen.target ? "keys" : null;
   go({ at: from ?? PARENT[s.screen.at] ?? "home" } as Screen);
   return true;
