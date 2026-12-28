@@ -1,0 +1,5 @@
+config AEROGU_HOST
+    bool "Ctrl/Command and US/JIS per connection"
+    default y
+    depends on DT_HAS_AEROGU_HOST_ENABLED
+    depends on !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL

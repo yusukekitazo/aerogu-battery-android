@@ -1,0 +1,61 @@
+/*
+ * Include below behaviors.dtsi. &kp then follows the settings of the
+ * &aerogu_host node; the rest of the keymap stays as it is.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include <layout_shift_kp_override.dtsi>
+
+#define AEROGU_ANY_BUT_SHIFT (LAYOUT_SHIFT_OPTIONAL_CTRL | LAYOUT_SHIFT_OPTIONAL_ALT | LAYOUT_SHIFT_OPTIONAL_GUI)
+
+/ {
+    /* Like layout_shift_map_us_to_jis, but the right Shift key works as well. */
+    aerogu_us_to_jis: aerogu_us_to_jis {
+        compatible = "zmk,layout-shift-map";
+        priority = <1>;
+        mappings = <
+            EQUAL             UNDERSCORE        AEROGU_ANY_BUT_SHIFT
+            CARET             EQUAL             AEROGU_ANY_BUT_SHIFT
+            RS(N6)            EQUAL             AEROGU_ANY_BUT_SHIFT
+            TILDE             PLUS              AEROGU_ANY_BUT_SHIFT
+            RS(GRAVE)         PLUS              AEROGU_ANY_BUT_SHIFT
+            AT_SIGN           LEFT_BRACKET      AEROGU_ANY_BUT_SHIFT
+            RS(N2)            LEFT_BRACKET      AEROGU_ANY_BUT_SHIFT
+            GRAVE             LEFT_BRACE        AEROGU_ANY_BUT_SHIFT
+            LEFT_BRACKET      RIGHT_BRACKET     AEROGU_ANY_BUT_SHIFT
+            RIGHT_BRACKET     BACKSLASH         AEROGU_ANY_BUT_SHIFT
+            LEFT_BRACE        RIGHT_BRACE       AEROGU_ANY_BUT_SHIFT
+            RS(LEFT_BRACKET)  RIGHT_BRACE       AEROGU_ANY_BUT_SHIFT
+            RIGHT_BRACE       PIPE              AEROGU_ANY_BUT_SHIFT
+            RS(RIGHT_BRACKET) PIPE              AEROGU_ANY_BUT_SHIFT
+            PLUS              COLON             AEROGU_ANY_BUT_SHIFT
+            RS(EQUAL)         COLON             AEROGU_ANY_BUT_SHIFT
+            COLON             SINGLE_QUOTE      AEROGU_ANY_BUT_SHIFT
+            RS(SEMICOLON)     SINGLE_QUOTE      AEROGU_ANY_BUT_SHIFT
+            ASTERISK          DOUBLE_QUOTES     AEROGU_ANY_BUT_SHIFT
+            RS(N8)            DOUBLE_QUOTES     AEROGU_ANY_BUT_SHIFT
+            DOUBLE_QUOTES     AT_SIGN           AEROGU_ANY_BUT_SHIFT
+            RS(SINGLE_QUOTE)  AT_SIGN           AEROGU_ANY_BUT_SHIFT
+            AMPERSAND         CARET             AEROGU_ANY_BUT_SHIFT
+            RS(N7)            CARET             AEROGU_ANY_BUT_SHIFT
+            SINGLE_QUOTE      AMPERSAND         AEROGU_ANY_BUT_SHIFT
+            LEFT_PARENTHESIS  ASTERISK          AEROGU_ANY_BUT_SHIFT
+            RS(N9)            ASTERISK          AEROGU_ANY_BUT_SHIFT
+            RIGHT_PARENTHESIS LEFT_PARENTHESIS  AEROGU_ANY_BUT_SHIFT
+            RS(N0)            LEFT_PARENTHESIS  AEROGU_ANY_BUT_SHIFT
+            UNDERSCORE        LS(0x87)          AEROGU_ANY_BUT_SHIFT
+            RS(MINUS)         LS(0x87)          AEROGU_ANY_BUT_SHIFT
+            BACKSLASH         0x89              AEROGU_ANY_BUT_SHIFT
+            PIPE              LS(0x89)          AEROGU_ANY_BUT_SHIFT
+            RS(BACKSLASH)     LS(0x89)          AEROGU_ANY_BUT_SHIFT
+        >;
+    };
+
+    aerogu_host: aerogu_host {
+        compatible = "aerogu,host";
+        command = <0 0 0 0 0 0>;
+        jis = <0 0 0 0 0 0>;
+        /* Keeps the map: it is left out of the build unless something refers to it. */
+        swap = <&layout_shift_map_swap_ctrl_cmd>;
+    };
+};

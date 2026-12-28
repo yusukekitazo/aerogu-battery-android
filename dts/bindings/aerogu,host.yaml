@@ -1,0 +1,17 @@
+description: |
+  What each connection needs. Every array holds six values: USB, then the
+  Bluetooth profiles BT_SEL 0 to 4.
+compatible: "aerogu,host"
+properties:
+  command:
+    type: array
+    required: true
+    description: Swap Ctrl and Command/GUI. 0 = never, 1 = always, 2 = when the host is a Mac, iPhone or iPad.
+  jis:
+    type: array
+    required: true
+    description: 1 = the host reads the keyboard as JIS, so symbols are converted. 0 = US.
+  swap:
+    type: phandle
+    required: true
+    description: The map that swaps Ctrl and Command.
