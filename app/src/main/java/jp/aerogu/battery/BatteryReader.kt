@@ -43,8 +43,11 @@ class ReadOutcome(
 }
 
 /**
- * Reads every Battery Level (0x2A19) of the selected keyboard once and closes.
+ * Reads every Battery Level (0x2A19) of the selected keyboard: once ([read]), or
+ * again and again on one connection ([follow]).
  *
+ * - Nothing is ever written to the keyboard. Its notifications are only listened to:
+ *   Android itself has usually asked for them, and [again] covers the case that not.
  * - Reads only while the keyboard is already connected; it is never woken up.
  * - GATT operations run strictly one at a time.
  * - All callbacks and state live on the main thread.
@@ -67,13 +70,26 @@ class BatteryReader(context: Context) {
         fun hasPermission(context: Context): Boolean =
             context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
                 PackageManager.PERMISSION_GRANTED
+
+        fun connected(context: Context, address: String?): Boolean = try {
+            hasPermission(context) && (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)
+                ?.getConnectedDevices(BluetoothProfile.GATT).orEmpty().any { it.address == address }
+        } catch (e: SecurityException) {
+            false
+        }
     }
 
     private val app = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     private val queue = ArrayDeque<(BluetoothGatt) -> Boolean>()
     private val readings = mutableListOf<RawReading>()
+    private val levels = mutableListOf<Pair<BluetoothGattCharacteristic, RawReading>>()
     private var current: RawReading? = null
+    private var following = false
+    private var listening = false
+
+    /** This reader is in the middle of a pass and holds [busy]. */
+    private var running = false
     private var gatt: BluetoothGatt? = null
     private var serviceCount = 0
     private var batteryServiceCount = 0
@@ -82,13 +98,42 @@ class BatteryReader(context: Context) {
     private val timeout = Runnable { finish("時間切れ") }
 
     /** Call on the main thread. [done] is always called exactly once. */
-    fun read(address: String, timeoutMs: Long, done: (ReadOutcome) -> Unit) {
+    fun read(address: String, timeoutMs: Long, done: (ReadOutcome) -> Unit) = start(address, timeoutMs, done)
+
+    /**
+     * Stays connected. [changed] gets every new state; one with an error is the last one,
+     * and the connection is closed by then.
+     */
+    fun follow(address: String, timeoutMs: Long, changed: (ReadOutcome) -> Unit) {
+        following = true
+        start(address, timeoutMs, changed)
+    }
+
+    /** One more pass while following. Skipped while someone else is using the keyboard. */
+    fun again(timeoutMs: Long) {
+        if (!following || running || gatt == null || busy || StudioLink.active > 0) return
+        busy = true
+        running = true
+        handler.postDelayed(timeout, timeoutMs)
+        for ((level, reading) in levels) queue.addLast { current = reading; it.readCharacteristic(level) }
+        next()
+    }
+
+    /** Ends following without another word. */
+    fun stop() {
+        onDone = null
+        close()
+    }
+
+    private fun start(address: String, timeoutMs: Long, done: (ReadOutcome) -> Unit) {
         this.address = address
         if (busy || StudioLink.active > 0) {
+            following = false
             done(ReadOutcome(address, emptyList(), 0, 0, ReadOutcome.BUSY))
             return
         }
         busy = true
+        running = true
         onDone = done
         handler.postDelayed(timeout, timeoutMs)
         try {
@@ -109,16 +154,16 @@ class BatteryReader(context: Context) {
     private val callback = object : BluetoothGattCallback() {
 
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-            if (onDone == null) return
+            if (g !== gatt || onDone == null) return
             if (status != BluetoothGatt.GATT_SUCCESS || newState != BluetoothProfile.STATE_CONNECTED) {
-                finish("接続が切れました (status=$status)")
+                finish(if (listening) "未接続" else "接続が切れました (status=$status)")
                 return
             }
             guarded { if (!g.discoverServices()) finish("サービスを調べられませんでした") }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            if (onDone == null) return
+            if (!running) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 finish("サービスを調べられませんでした (status=$status)")
                 return
@@ -133,6 +178,7 @@ class BatteryReader(context: Context) {
                     val descriptor = level.getDescriptor(USER_DESCRIPTION)
                     val reading = RawReading(service.instanceId, descriptor != null)
                     readings.add(reading)
+                    levels.add(level to reading)
                     if (descriptor != null) {
                         queue.addLast { current = reading; it.readDescriptor(descriptor) }
                     }
@@ -162,22 +208,39 @@ class BatteryReader(context: Context) {
         override fun onDescriptorRead(
             g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int, value: ByteArray
         ) = gotDescription(value, status)
+
+        @Deprecated("Used on API 31-32")
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) =
+            changed(c, c.value)
+
+        override fun onCharacteristicChanged(
+            g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray
+        ) = changed(c, value)
+    }
+
+    private fun percent(value: ByteArray?): Int? =
+        value?.firstOrNull()?.toInt()?.and(0xFF)?.takeIf { it <= 100 }
+
+    /** The keyboard says a new value by itself. */
+    private fun changed(c: BluetoothGattCharacteristic, value: ByteArray?) {
+        val reading = levels.firstOrNull { it.first.instanceId == c.instanceId }?.second ?: return
+        reading.percent = percent(value) ?: return
+        // In the middle of a pass its end tells everything at once.
+        if (following && !running) onDone?.invoke(outcome(null))
     }
 
     private fun gotLevel(value: ByteArray?, status: Int) {
-        if (onDone == null) return
+        if (!running) return
         current?.let { reading ->
             reading.status = "status=$status"
-            val percent = value?.firstOrNull()?.toInt()?.and(0xFF)
-            if (status == BluetoothGatt.GATT_SUCCESS && percent != null && percent <= 100) {
-                reading.percent = percent
-            }
+            reading.percent = if (status == BluetoothGatt.GATT_SUCCESS) percent(value) else null
         }
         next()
     }
 
     private fun gotDescription(value: ByteArray?, status: Int) {
-        if (onDone == null) return
+        if (!running) return
         if (status == BluetoothGatt.GATT_SUCCESS && value != null) {
             current?.description = value.toString(Charsets.UTF_8).trim('\u0000', ' ')
         }
@@ -204,11 +267,35 @@ class BatteryReader(context: Context) {
         }
     }
 
+    private fun outcome(error: String?) =
+        ReadOutcome(address, readings.toList(), serviceCount, batteryServiceCount, error)
+
+    /** The end of a pass, or with an error of the connection as well. */
     private fun finish(error: String?) {
         val done = onDone ?: return
+        if (error == null && following) {
+            endPass()
+            if (!listening) guarded { for ((level, _) in levels) gatt?.setCharacteristicNotification(level, true) }
+            listening = true
+            // Listening may have failed and closed everything.
+            if (onDone != null) done(outcome(null))
+            return
+        }
         onDone = null
+        close()
+        done(outcome(error))
+    }
+
+    private fun endPass() {
         handler.removeCallbacks(timeout)
         queue.clear()
+        if (running) busy = false
+        running = false
+    }
+
+    private fun close() {
+        following = false
+        endPass()
         try {
             gatt?.disconnect()
             gatt?.close()
@@ -216,7 +303,5 @@ class BatteryReader(context: Context) {
             // Permission revoked while reading; nothing is left to release.
         }
         gatt = null
-        busy = false
-        done(ReadOutcome(address, readings.toList(), serviceCount, batteryServiceCount, error))
     }
 }

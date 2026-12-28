@@ -18,6 +18,10 @@ interface NativeApp {
   select(address: string, name: string): void;
   save(address: string, key: "target" | "job" | "project" | "versions" | "widget", json: string): void;
   setTheme(theme: Theme): void;
+  /** While on, every new battery value arrives in __aeroguBattery. */
+  watch(on: boolean): void;
+  /** Real-time widgets while the app is closed. */
+  setLive(on: boolean): void;
   setToken(token: string): void;
   openUrl(url: string): void;
   addWidget(size: string): void;
@@ -45,13 +49,13 @@ interface Saved { loaded: Loaded; edited: Files }
 interface Info {
   /** The screen a widget's button asked for, told once. */
   open: string | null;
-  dark: boolean; theme: Theme;
+  dark: boolean; theme: Theme; live: boolean;
   permission: boolean; bluetooth: boolean; devices: { address: string; name: string }[]; address: string | null; name: string;
   hasToken: boolean; slots: Slot[]; target: Target | null; job: Job | null; project: Saved | null;
   versions: Partial<Record<Side, Version>> | null;
 }
 type Screen =
-  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" }
+  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" }
   | { at: "update"; build: Build; halves: Halves; clean: boolean }
   | { at: "combo"; id: string | null; positions: number[]; binding: string | null }
   | { at: "macro"; label: string | null; name: string; steps: string[]; pick: number | null }
@@ -74,7 +78,7 @@ const s = {
   live: "off" as "off" | "connecting" | "on" | "failed", liveNote: "",
   mismatches: null as Mismatch[] | null,
   repos: null as Repo[] | null, paths: null as { repo: Repo; paths: string[] } | null,
-  runs: null as Build[] | null, versionRead: false,
+  runs: null as Build[] | null, versionRead: false, watching: false,
   /** What the keyboard said about its firmware, until it is matched with a build. */
   running: null as { version: string; time: string } | null,
   pairings: null as Pairing[] | null,
@@ -264,7 +268,8 @@ async function tryKey(layer: number, position: number) {
   if (s.screen.at === "keys") draw();
 }
 
-function stopLive() { quiet?.abort(); quiet = null; live?.close(); live = null; if (s.live !== "failed") s.live = "off"; }
+function unwatch() { AeroguApp.watch(false); s.watching = false; }
+function stopLive() { unwatch(); quiet?.abort(); quiet = null; live?.close(); live = null; if (s.live !== "failed") s.live = "off"; }
 
 async function startLive() {
   if (live?.open || s.live === "connecting" || !project || !info.address || !info.permission) return;
@@ -290,7 +295,7 @@ async function startLive() {
 }
 
 async function entered() {
-  if (s.screen.at === "keys") void startLive(); else stopLive();
+  if (s.screen.at === "keys") { unwatch(); void startLive(); } else stopLive();
   if (s.screen.at === "home") void readBattery();
   if (s.screen.at === "pairings") void loadPairings();
   if (s.screen.at === "history" && info.target) {
@@ -413,9 +418,14 @@ async function readBattery(tries = 0) {
   s.reading = false; info.slots = r.slots;
   // The widget is reading right now: its values are here in a moment.
   if (r.error === "読み取り中です" && tries < 3) return void setTimeout(() => { if (info === mine && s.screen.at === "home" && !s.progress) void readBattery(tries + 1); }, 3000);
-  if (s.screen.at === "home") draw();
+  if (s.screen.at === "home") { draw(); if (!s.progress) AeroguApp.watch(true); }
   void readVersion();
 }
+/** Told by the phone whenever the keyboard has something new, at least once a minute. */
+(window as any).__aeroguBattery = (r: { slots: Slot[]; error: string | null }) => {
+  info.slots = r.slots; s.watching = !r.error;
+  if (s.screen.at === "home" && !s.progress) draw();
+};
 
 // --- screens --------------------------------------------------------------------
 function batteryView() {
@@ -476,7 +486,7 @@ const views: Record<Screen["at"], () => Child[]> = {
       div("card",
         div("card-head", el("h2", null, info.name, status), btn("切り替え", () => go({ at: "devices" }), "ghost")),
         label("BATTERY"), batteryView(),
-        !!clock && p(fresh ? `${clock} に更新` : `${clock} に読んだ値です`, "note")),
+        !!clock && p(fresh ? `${clock} に更新${s.watching ? "・自動で更新中" : ""}` : `${clock} に読んだ値です`, "note")),
       !info.hasToken && div("card", label("SETUP"), p("キーや設定を変えるには、最初に1回だけGitHubとつなぎます。"), btn("GitHubとつなぐ", () => go({ at: "token" }), "wide primary")),
       s.repos && div("card", label("REPOSITORY"), el("h2", null, `${info.name} のリポジトリを選ぶ`), div("list", s.repos.map((r) => row(r.full_name, "", () => void (async () => { s.loading = "読み込み中"; draw(); try { if (await useRepo(r)) { s.loading = ""; await reload(); } } catch (e) { s.error = message(e); s.loading = ""; draw(); } })())))),
       s.paths && div("card", label("KEYMAP"), el("h2", null, "キーマップのファイルを選ぶ"), div("list", s.paths.paths.map((path) => row(path, "", () => { setTarget({ repo: s.paths!.repo.full_name, branch: s.paths!.repo.default_branch, path }); void reload(); })))),
@@ -493,6 +503,7 @@ const views: Record<Screen["at"], () => Child[]> = {
         info.hasToken && row("アクセスキー", "登録済み", () => go({ at: "token" })),
         info.permission && row("ペアリングをすべて消す", "", () => go({ at: "pairings" })),
         row("画面の明るさ", THEMES.find(([t]) => t === info.theme)![1], () => go({ at: "theme" })),
+        row("ウィジェットの残量", info.live ? "リアルタイム" : "15分ごと", () => go({ at: "live" })),
         row("ウィジェットを追加", "", () => go({ at: "widget" })))),
     ];
   },
@@ -695,6 +706,13 @@ const views: Record<Screen["at"], () => Child[]> = {
     !!s.pairings?.length && p("消すと、このスマホともつながらなくなります。使う機器すべてで、登録の解除とペアリングのやり直しが必要です。", "notice"),
     !!s.pairings?.length && btn("すべて消す", confirmUnpair, "wide danger"),
     !!s.error && btn("もう一度読む", () => go({ at: "pairings" })),
+  ],
+  live: () => [
+    back({ at: "home" }, "ウィジェットの残量"),
+    div("card", div("list", ([[false, "15分ごと"], [true, "リアルタイム"]] as const).map(([on, name]) => btn([el("span", { className: "names" }, name), on === info.live ? chip("使用中", "ok") : el("span", null, "")], () => { info.live = on; AeroguApp.setLive(on); draw(); }, "row", { "aria-pressed": on === info.live })))),
+    p("リアルタイムでは、キーボードが残量の変化を知らせるたびに書き換えます。キーボードが残量を測るのは1分ごとです。", "note"),
+    p("つながっている間、残量の通知が1つ出たままになります。Androidの決まりで、常に受け取るには通知が必要です。", "note"),
+    p("アプリのホームは、どちらでも開いている間は自動で更新します。", "note"),
   ],
   theme: () => [
     back({ at: "home" }, "画面の明るさ"),

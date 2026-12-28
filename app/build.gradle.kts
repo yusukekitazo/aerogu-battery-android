@@ -26,8 +26,8 @@ android {
         // No BLUETOOTH_SCAN and no location permission are used.
         minSdk = 31
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.9.2"
+        versionCode = 12
+        versionName = "0.10.0"
     }
 
     signingConfigs {

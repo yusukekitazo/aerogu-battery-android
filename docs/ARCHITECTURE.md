@@ -14,7 +14,9 @@ studio/src (TypeScript)  ──AeroguApp──>  MainActivity.kt ─> GitHub / U
 |---|---|
 | MainActivity | WebView、橋渡し（`Bridge` と `perform`）、許可、ファイル選択 |
 | BundledWeb | APK内の画面を配る。明るさの判定 |
-| BatteryReader | 残量を1回読んで閉じる。同時に1つだけ |
+| BatteryReader | 残量を1回読んで閉じる（`read`）、つないだまま受け取る（`follow`）。読むのは同時に1つだけ |
+| BatteryLive | リアルタイム更新。アプリのホームとBatteryServiceが同じ接続を共用 |
+| BatteryService | アプリを閉じている間のリアルタイム更新と、残量の通知。設定したときだけ |
 | BatteryLabel | 左右の判定 |
 | BatteryState | 残量の判断（ゆれ、0%、古い値、グラフ）。Android非依存でテストしやすい |
 | BatteryStore | 端末内の保存（SharedPreferences `aerogu_battery`） |

@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -35,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var link: StudioLink
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    private var resumed = false
     @Volatile private var opening: String? = null
     private val picked = LinkedBlockingQueue<Uri>()
     private val usb by lazy { UsbLink(applicationContext) }
@@ -77,15 +79,20 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         script("window.__aeroguResume&&window.__aeroguResume()")
+        if (store.live) BatteryService.sync(this)
     }
 
     override fun onPause() {
+        resumed = false
+        BatteryLive.release(this)
         script("window.__aeroguPause&&window.__aeroguPause()")
         super.onPause()
     }
 
     override fun onDestroy() {
+        BatteryLive.release(this)
         link.stop()
         worker.shutdownNow()
         usb.close()
@@ -258,6 +265,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun info(): String = JSONObject()
             .put("theme", store.theme)
+            .put("live", store.live)
             .put("dark", BundledWeb.isDark(this@MainActivity))
             .put("open", opening ?: JSONObject.NULL).also { opening = null }
             .put("permission", BatteryReader.hasPermission(this@MainActivity))
@@ -276,7 +284,34 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun select(address: String, name: String) {
             store.select(address, name)
-            main.post { BatteryWidget.render(this@MainActivity) }
+            main.post {
+                BatteryWidget.render(this@MainActivity)
+                BatteryLive.restart()
+            }
+        }
+
+        /** The home screen is open: new values arrive in window.__aeroguBattery. */
+        @JavascriptInterface
+        fun watch(on: Boolean) {
+            main.post {
+                if (!on || !resumed) return@post BatteryLive.release(this@MainActivity)
+                BatteryLive.hold(this@MainActivity, this@MainActivity) { error ->
+                    val state = JSONObject().put("slots", slots()).put("error", error ?: JSONObject.NULL)
+                    script("window.__aeroguBattery&&window.__aeroguBattery($state)")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setLive(on: Boolean) {
+            store.live = on
+            main.post {
+                // Without this permission it works all the same, only the notification stays hidden.
+                if (on && Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                BatteryService.sync(this@MainActivity)
+            }
         }
 
         /** Work is kept per keyboard; "null" clears it. */
@@ -366,6 +401,7 @@ class MainActivity : Activity() {
         private const val REQUEST_DRIVE = 1
         private const val REQUEST_BLUETOOTH = 2
         private const val REQUEST_FILE = 3
+        private const val REQUEST_NOTIFICATIONS = 4
         private const val MAX_FILE = 4 * 1024 * 1024
     }
 }

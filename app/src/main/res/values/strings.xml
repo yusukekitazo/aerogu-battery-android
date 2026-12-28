@@ -15,4 +15,5 @@
     <string name="widget_4x2_text">残量、FWの版、各設定のボタン。残量を押すと更新</string>
     <string name="widget_4x3">電池 4×3</string>
     <string name="widget_4x3_text">残量、7日間のグラフ、FWの版、各設定のボタン。残量を押すと更新</string>
+    <string name="live_channel">残量のリアルタイム更新</string>
 </resources>

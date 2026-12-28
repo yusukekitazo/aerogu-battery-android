@@ -13,6 +13,11 @@ class BatteryStore(context: Context) {
         get() = prefs.getString("theme", null) ?: "auto"
         set(value) = prefs.edit().putString("theme", value).apply()
 
+    /** Widgets in real time, at the price of a lasting notification. */
+    var live: Boolean
+        get() = prefs.getBoolean("live", false)
+        set(value) = prefs.edit().putBoolean("live", value).apply()
+
     val name: String? get() = prefs.getString("device_name", null)
     val slots: List<Slot> get() = BatteryState.decode(prefs.getString("slots", null))
 

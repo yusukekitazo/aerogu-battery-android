@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The only Bluetooth permission. No scan, no location. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Only for real-time widgets, which the user turns on: see BatteryService. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature
         android:name="android.hardware.bluetooth_le"
@@ -40,6 +44,11 @@
             android:name=".BatteryJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name=".BatteryService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <!-- Sent by the Bluetooth app, not by the system itself: must be exported.
              A forged broadcast only causes one battery read. -->

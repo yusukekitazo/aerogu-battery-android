@@ -21,4 +21,14 @@ object BatteryLabel {
         }
         return descriptions.indices.map { (it + 1).toString() }
     }
+
+    /** All halves in one line, for the notification. */
+    fun sentence(slots: List<Slot>): String = slots.joinToString("　") {
+        val hand = when (it.label) {
+            LEFT -> "左"
+            RIGHT -> "右"
+            else -> if (slots.size == 1) "" else "${it.label}:"
+        }
+        "$hand ${it.value}".trim()
+    }
 }

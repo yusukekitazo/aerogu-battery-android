@@ -54,7 +54,7 @@ AEROGU_FW=<本物の.uf2が4つ入ったフォルダ> bash tools/e2e/run.sh
 |---|---|
 | 残量が変、`--` のまま | BatteryState、BatteryReader。先にBluetoothの接続と、画面の「○○に読んだ値です」の時刻 |
 | 左右が逆、「1」「2」と出る | BatteryLabel。FW側の説明（0x2901） |
-| ウィジェットが更新されない | BatteryJob。Samsungの電池の制限（アプリを「制限なし」に） |
+| ウィジェットが更新されない | BatteryJob、「リアルタイム」ならBatteryServiceとBatteryLive。Samsungの電池の制限（アプリを「制限なし」に） |
 | ウィジェットの文字切れ、重なり | WidgetFace の `FaceKind.of` |
 | 版が「最新」にならない | app.ts の `readVersion` `isLatest`、bootloader.ts の `commitOf` `builtFrom` |
 | GitHubが読めない | トークンの期限と権限、flow.ts のエラー文 |
