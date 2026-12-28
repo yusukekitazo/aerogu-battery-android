@@ -1,6 +1,8 @@
 // The app's screens. State lives in `s`; every change redraws the screen.
 import { connectNative } from "./ble";
-import { builtFrom, commitOf, enterBootloader, readBuild, readPairings, type Pairing } from "./bootloader";
+import { builtFrom, commitOf, enterBootloader, readBuild, readHostOs, readPairings, type Pairing } from "./bootloader";
+import type { Host } from "./bootloader";
+import { hostName, type Command, type Hosts } from "./hosts";
 import { FirmwareError, roleOf, serialDfu, uf2ToImage, type FirmwareImage } from "./firmware";
 import {
   centralFile, commitFiles, commitMessage, firmwareArtifact, FlowError, goodRuns, listKeymaps, listRepos, loadProject,
@@ -55,7 +57,7 @@ interface Info {
   versions: Partial<Record<Side, Version>> | null;
 }
 type Screen =
-  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" }
+  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" | "hosts" }
   | { at: "update"; build: Build; halves: Halves; clean: boolean }
   | { at: "combo"; id: string | null; positions: number[]; binding: string | null }
   | { at: "macro"; label: string | null; name: string; steps: string[]; pick: number | null }
@@ -79,6 +81,8 @@ const s = {
   mismatches: null as Mismatch[] | null,
   repos: null as Repo[] | null, paths: null as { repo: Repo; paths: string[] } | null,
   runs: null as Build[] | null, versionRead: false, watching: false,
+  /** What the keyboard says about its connections; undefined until asked. */
+  hostOs: undefined as Host[] | null | undefined,
   /** What the keyboard said about its firmware, until it is matched with a build. */
   running: null as { version: string; time: string } | null,
   pairings: null as Pairing[] | null,
@@ -298,6 +302,7 @@ async function entered() {
   if (s.screen.at === "keys") { unwatch(); void startLive(); } else stopLive();
   if (s.screen.at === "home") void readBattery();
   if (s.screen.at === "pairings") void loadPairings();
+  if (s.screen.at === "hosts") void loadHostOs();
   if (s.screen.at === "history" && info.target) {
     s.error = "";
     try { await loadBuilds(); } catch (e) { s.error = message(e); }
@@ -370,6 +375,18 @@ async function loadBuilds() {
   if (info !== mine) return;
   s.runs = runs.map((x) => ({ id: x.id, sha: x.head_sha, title: x.display_title, time: x.created_at }));
   settleVersion();
+}
+
+async function loadHostOs() {
+  if (s.hostOs || !info.permission || s.progress) return;
+  const mine = info;
+  try {
+    const transport = await connectNative();
+    if (info !== mine || s.screen.at !== "hosts") return transport.abortController.abort();
+    quiet = transport.abortController;
+    try { s.hostOs = await readHostOs(transport); } finally { quiet?.abort(); quiet = null; }
+  } catch { return; /* not connected: the settings work without it */ }
+  if (info === mine && s.screen.at === "hosts") draw();
 }
 
 let quiet: AbortController | null = null;
@@ -466,6 +483,11 @@ function picture(ids: number[], pct: number, low = false) {
   return div("case", board(ids.map((i) => keys[i]), "gauge", (n) => div(lit.has(ids[n]) ? (low ? "low" : "lit") : ""), 3));
 }
 
+function hostsShort() {
+  const h = project!.hosts();
+  return [h.command.some(Boolean) && "Mac", h.jis.some(Boolean) && "JIS"].filter(Boolean).join("・") || "なし";
+}
+
 const row = (name: string, value: string, onclick: () => void) => btn([el("span", { className: "names" }, name), el("span", null, value)], onclick, "row");
 
 const views: Record<Screen["at"], () => Child[]> = {
@@ -497,6 +519,7 @@ const views: Record<Screen["at"], () => Child[]> = {
       div("card", label("SETTINGS"), div("list",
         !!s.mismatches?.length && row("本体に残った設定", `${s.mismatches.length}か所`, () => go({ at: "stored" })),
         sleepMinutes !== undefined && row("スリープ", sleepMinutes ? `${sleepMinutes}分` : "なし", () => go({ at: "sleep" })),
+        !!project && row("接続先ごとの設定", hostsShort(), () => go({ at: "hosts" })),
         info.target && row("前のFWに戻す", "", () => go({ at: "history" })),
         row("手元のFWファイルを書き込む", ".uf2", () => go({ at: "file" })),
         info.target && row("GitHubから読み込み直す", info.target.repo.split("/")[1], () => void reload()),
@@ -513,7 +536,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     !!info.devices.length && div("card", label("PAIRED"), div("list", info.devices.map((d) => row(d.name, d.address === info.address ? "使用中" : "", () => {
       AeroguApp.select(d.address, d.name);
       info = JSON.parse(AeroguApp.info()) as Info;
-      Object.assign(s, { mismatches: null, repos: null, paths: null, layer: 0, key: 0, error: "", live: "off", loading: "", reading: false, progress: null, notice: "", runs: null, versionRead: false, running: null, file: null });
+      Object.assign(s, { mismatches: null, repos: null, paths: null, layer: 0, key: 0, error: "", live: "off", loading: "", reading: false, progress: null, notice: "", runs: null, versionRead: false, running: null, file: null, hostOs: undefined });
       restore(); go({ at: "home" }); void reload();
     })))),
     p("ペアリング済みの機器が出ます。新しいキーボードは、先にスマホのBluetooth設定でペアリングしてください。", "note"),
@@ -707,6 +730,31 @@ const views: Record<Screen["at"], () => Child[]> = {
     !!s.pairings?.length && btn("すべて消す", confirmUnpair, "wide danger"),
     !!s.error && btn("もう一度読む", () => go({ at: "pairings" })),
   ],
+  hosts() {
+    if (!project) return needProject("接続先ごとの設定");
+    const h = project.hosts(), problem = project.hostsProblem(), auto = project.detectsOs;
+    if (problem) return [back({ at: "home" }, "接続先ごとの設定"), p(`このキーボードでは使えません。${problem}`, "notice")];
+    const change = (f: (h: Hosts) => void) => edit(() => { const next = project!.hosts(); f(next); project!.setHosts(next); });
+    const choices: [Command, string][] = [[0, "そのまま"], ...(auto || h.command.includes(2) ? [[2, "自動"] as [Command, string]] : []), [1, "入れ替え"]];
+    return [
+      back({ at: "home" }, "接続先ごとの設定"),
+      s.error && p(s.error, "notice bad"),
+      div("card", label("ALL"),
+        auto && btn("全部を「Macなら自動で入れ替え」にする", () => change((x) => x.command.fill(2)), "wide"),
+        p(`${auto ? "「自動」は、相手がMac、iPhone、iPadのときだけ、" : "「入れ替え」は、"}CtrlとCommand（GUI）を入れ替えます。キーマップのCtrl+Cが、Command+Cになります。`, "note"),
+        p("「相手の配列」は、つなぐPCやスマホの設定に合わせます。JISにすると、キーマップに書いた記号がそのまま出るように変換します。", "note")),
+      ...h.command.map((c, i) => {
+        const host = s.hostOs?.[i];
+        return div("card", div("half-head", el("h2", null, hostName(i)), host?.os ? chip(host.os, host.active ? "ok" : "") : host && i && !host.paired ? chip("ペアリングなし") : null),
+          p("CtrlとCommand", "note"),
+          div("seg", choices.map(([n, name]) => btn(name, () => change((x) => { x.command[i] = n; }), "", { "aria-pressed": n === c }))),
+          p("相手の配列", "note"),
+          div("seg", ["US", "JIS"].map((name, n) => btn(name, () => change((x) => { x.jis[i] = !!n; }), "", { "aria-pressed": !!n === h.jis[i] }))));
+      }),
+      p("Bluetooth 1〜5は、キーマップの BT_SEL 0〜4 です。FWに反映すると効きます。書き込むのは片手だけです。", "note"),
+      p("入れ替わるのはCtrlとGUIだけです。日本語入力の切り替えなど、Macで操作が違うキーはそのままです。Ctrl+Tabは、MacではCommand+Tab（アプリの切り替え）になります。", "note"),
+    ];
+  },
   live: () => [
     back({ at: "home" }, "ウィジェットの残量"),
     div("card", div("list", ([[false, "15分ごと"], [true, "リアルタイム"]] as const).map(([on, name]) => btn([el("span", { className: "names" }, name), on === info.live ? chip("使用中", "ok") : el("span", null, "")], () => { info.live = on; AeroguApp.setLive(on); draw(); }, "row", { "aria-pressed": on === info.live })))),

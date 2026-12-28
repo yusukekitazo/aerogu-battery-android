@@ -88,6 +88,25 @@ export async function readPairings(transport: ByteTransport, timeoutMs = 8000): 
   };
 }
 
+/** What the keyboard takes the other side for. The order is that of the settings: USB, then BT_SEL 0 to 4. */
+export interface Host { os: string; paired: boolean; active: boolean }
+const OS = ["", "", "Windows", "Mac", "Linux", "iPhone・iPad", "Android"];
+
+/** Null when the firmware cannot tell. Reads only. */
+export async function readHostOs(transport: ByteTransport, timeoutMs = 8000): Promise<Host[] | null> {
+  const reply = await (await custom(transport, "cormoran__os_detection", timeoutMs))?.(bytesField(1, []));
+  const state = reply && fields(reply).find((f) => f.no === 2)?.bytes;
+  if (!state) return null;
+  const all = fields(state), num = (m: Uint8Array | undefined, no: number) => (m ? fields(m).find((f) => f.no === no)?.value ?? 0 : 0);
+  const usb = all.find((f) => f.no === 1)?.bytes, active = all.find((f) => f.no === 3)?.value ?? 0;
+  const profiles = all.filter((f) => f.no === 2).map((f) => f.bytes!);
+  return Array.from({ length: 6 }, (_, i) => {
+    if (!i) return { os: OS[num(usb, 2)] ?? "", paired: !!num(usb, 1), active: false };
+    const m = profiles.find((b) => num(b, 1) === i - 1);
+    return { os: OS[num(m, 6) || num(m, 4)] ?? "", paired: !!num(m, 2), active: active === i - 1 };
+  });
+}
+
 export interface Build { /** Version of the keyboard's repository, usually a short commit. */ version: string; time: string }
 
 /** The firmware running on the half the phone is connected to; null when it cannot tell. */

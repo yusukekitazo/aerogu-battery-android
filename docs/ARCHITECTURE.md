@@ -14,6 +14,8 @@ studio/src (TypeScript)  ──AeroguApp──>  MainActivity.kt ─> GitHub / U
 |---|---|
 | MainActivity | WebView、橋渡し（`Bridge` と `perform`）、許可、ファイル選択 |
 | BundledWeb | APK内の画面を配る。明るさの判定 |
+| hosts.ts（studio/src） | 接続先ごとの設定。west.ymlとキーマップへの書き込み |
+| ブランチ `zmk-host` | FWに入れる部品 `zmk-aerogu-host`。`main` には入れない。直したら、新しいコミットの番号を hosts.ts の `MODULES` に書く |
 | BatteryReader | 残量を1回読んで閉じる（`read`）、つないだまま受け取る（`follow`）。読むのは同時に1つだけ |
 | BatteryLive | リアルタイム更新。アプリのホームとBatteryServiceが同じ接続を共用 |
 | BatteryService | アプリを閉じている間のリアルタイム更新と、残量の通知。設定したときだけ |

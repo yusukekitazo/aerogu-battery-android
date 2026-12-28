@@ -20,7 +20,7 @@ const plain = (p: Project) => p.changes((n) => `#${n}`, (b) => b);
 for (const name of names) {
   test(`${name}: reads everything and changes nothing by itself`, () => {
     const p = load(name);
-    for (const [path, text] of Object.entries(p.base)) if (!path.endsWith(".conf")) for (const n of walk(parse(text))) assert.ok(n.close >= n.open);
+    for (const [path, text] of Object.entries(p.base)) if (/\.(keymap|overlay|dtsi)$/.test(path)) for (const n of walk(parse(text))) assert.ok(n.close >= n.open);
     const count = p.layers()[0].bindings.length;
     assert.equal(p.keys(count).length, count);
     assert.ok(p.keys(count).some((k) => k.x > 5));

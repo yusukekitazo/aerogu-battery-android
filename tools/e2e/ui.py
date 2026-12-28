@@ -6,7 +6,7 @@ FW=os.environ.get('AEROGU_FW') or sys.exit('AEROGU_FW: folder with the .uf2 file
 OUT=os.path.join(H,'out'); os.makedirs(OUT,exist_ok=True); B=R+'studio/test/boards/aerogu34/'
 F={f:open(B+f).read() for f in os.listdir(B)}
 DEV=[{'address':'A','name':'Aerogu34'},{'address':'B','name':'Aerogu38'},{'address':'C','name':'Galaxy Buds'}]
-PATHS={f:('config/' if f.endswith('.keymap') else 'boards/shields/aerogu34/')+f for f in F}
+PATHS={f:('config/' if f.endswith(('.keymap','.yml')) else 'boards/shields/aerogu34/')+f for f in F}
 def slot(l,p,**k): return dict({'label':l,'percent':p,'fresh':True,'low':False,'unstable':False,'timeMs':1798370000000},**k)
 class App:
     def __init__(s,pw,token=True,build='success',ble=True,flash=True,kb=None,pre='',start=None,w=412,h=900,**info):

@@ -6,5 +6,5 @@ set -e
 cd "$(dirname "$0")"; mkdir -p out
 (cd ../../studio && npm run build > /dev/null)
 for f in kb usb; do ../../studio/node_modules/.bin/esbuild $f.ts --bundle --outfile=out/$f.js --log-level=error; done
-for i in 1 2 3 4 5 6 7; do echo "== ui$i"; python3 ui$i.py; done
+for i in 1 2 3 4 5 6 7 8; do echo "== ui$i"; python3 ui$i.py; done
 echo ALL DONE

@@ -73,7 +73,8 @@ export function projectPaths(all: string[], keymap: string): string[] {
   const conf = all.filter((p) => p.startsWith(config) && !p.slice(config.length).includes("/") && p.endsWith(".conf") && plain(p.slice(config.length)).startsWith(name));
   // Where the keys sit, for shields without a physical layout of their own (keymap-editor's file).
   const places = all.filter((p) => p === `${keymap.replace(/\.keymap$/, "")}.json`);
-  return [keymap, ...places, ...shields.filter((p) => use.includes(folder(p)) && (!conf.length || !p.endsWith(".conf"))), ...conf];
+  const west = all.filter((p) => p === `${config}west.yml`);
+  return [keymap, ...places, ...west, ...shields.filter((p) => use.includes(folder(p)) && (!conf.length || !p.endsWith(".conf"))), ...conf];
 }
 
 export async function loadProject(gh: Github, t: Target): Promise<Loaded> {

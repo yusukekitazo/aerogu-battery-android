@@ -1,6 +1,7 @@
 // Everything the app can change, expressed as edits of the keyboard's own
 // source files. A Project holds the files as GitHub has them and as edited.
 import { appendNode, blank, find, indentAt, parse, prop, removeNode, setProp, splice, value, walk, type Node } from "./dts";
+import { HOSTS, hostName, hostsProblem, readHosts, writeHosts, type Hosts } from "./hosts";
 import { applyEdits, evaluate, parseBindings, parseKeymap, sourceDefines } from "./keymap";
 
 export interface Files { [path: string]: string }
@@ -176,6 +177,28 @@ export class Project {
     this.files[path] = setProp(this.files[path], node, "bindings", `<${binding}>`);
   }
 
+  // --- per connection -------------------------------------------------------
+  private get west(): string | undefined { return this.paths(/(^|\/)west\.yml$/)[0]; }
+
+  hosts(): Hosts { return readHosts(this.keymap); }
+  hostsProblem(): string | null { return hostsProblem(this.keymap, this.files[this.west ?? ""]); }
+  /** Whether the firmware can tell a Mac from the others by itself. */
+  get detectsOs(): boolean { return this.paths(/\.conf$/).some((p) => /^\s*CONFIG_ZMK_OS_DETECTION=y/m.test(this.files[p])); }
+
+  setHosts(h: Hosts) {
+    const west = this.west ?? "";
+    const done = writeHosts(this.keymap, this.files[west] ?? "", h);
+    // Back to how GitHub has it: the modules are not worth a build of their own.
+    if (JSON.stringify(h) === JSON.stringify(this.original.hosts()) && !this.base[this.keymapPath].includes("&aerogu_host")) return this.dropHosts();
+    this.keymap = done.keymap;
+    if (west && done.west !== this.files[west]) this.files[west] = done.west;
+  }
+
+  private dropHosts() {
+    if (this.west) this.files[this.west] = this.base[this.west];
+    this.keymap = this.keymap.replace(/#include <aerogu_host\.dtsi>\n\n\/\*[^*]*\*\/\n&aerogu_host \{[^}]*\};\n/, "");
+  }
+
   // --- numbers and switches -------------------------------------------------
   /** One match over the overlays; ignores comments. Null when absent. */
   private spot(pattern: RegExp): { path: string; start: number; end: number; text: string }[] {
@@ -291,6 +314,12 @@ export class Project {
       ["inertia", "スクロールの慣性", (n) => (n ? "オン" : "オフ")], ["sleep", "スリープ", (n) => (n ? `${n}分` : "なし")],
     ];
     for (const [key, name, show] of names) if (this.isChanged(key)) list.push({ where: name, before: show(old.get(key)!), after: show(this.get(key)!) });
+    const a = old.hosts(), b = this.hosts();
+    const swap = (n: number) => ["そのまま", "入れ替え", "自動"][n];
+    for (let i = 0; i < HOSTS; i++) {
+      if (a.command[i] !== b.command[i]) list.push({ where: `${hostName(i)}、CtrlとCommand`, before: swap(a.command[i]), after: swap(b.command[i]) });
+      if (a.jis[i] !== b.jis[i]) list.push({ where: `${hostName(i)}、相手の配列`, before: a.jis[i] ? "JIS" : "US", after: b.jis[i] ? "JIS" : "US" });
+    }
     return list;
   }
 }
