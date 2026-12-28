@@ -19,7 +19,7 @@ class BatteryJob : JobService() {
         if (address == null || !BatteryWidget.exists(this)) return false
         BatteryReader(this).read(address, 20_000L) { outcome ->
             store.record(outcome)
-            BatteryWidget.render(this, outcome.error)
+            BatteryWidget.render(this, outcome.error.takeUnless { outcome.busy })
             jobFinished(params, false)
         }
         return true

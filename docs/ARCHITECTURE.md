@@ -52,7 +52,7 @@ studio/src (TypeScript)  ──AeroguApp──>  MainActivity.kt ─> GitHub / U
 
 `AeroguBle` は `connect` `write` `close`。結果は `window.__aeroguBle(event, payload)`、`event` は `open` `data` `written` `closed`。
 
-ほかに `info` `select` `save` `setTheme` `setToken` `openUrl` `openBluetooth` `addWidget` `askPermission` `keepAwake`。
+ほかに `info` `select` `save` `setTheme` `setToken` `openUrl` `openBluetooth` `addWidget` `askPermission` `keepAwake` `stopDrive`。
 
 ## 端末に保存するもの
 

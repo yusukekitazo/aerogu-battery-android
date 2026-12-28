@@ -27,12 +27,19 @@ class Flasher(
     /** Hand over the result of the permission dialog ([Uri.EMPTY] = refused). */
     fun answer(uri: Uri) { answers.offer(uri, 1, TimeUnit.SECONDS) }
 
+    @Volatile private var stopped = false
+
+    /** Ends the wait for a drive. Called while the worker thread is inside [flash]. */
+    fun stop() { stopped = true }
+
     fun flash(file: File): String {
+        stopped = false
         val data = file.readBytes()
         Uf2.check(data)?.let { throw IOException(it) }
         val end = SystemClock.elapsedRealtime() + WAIT_MS
         val refused = mutableSetOf<String>()
         while (SystemClock.elapsedRealtime() < end) {
+            if (stopped) throw IOException("中止しました")
             for (volume in drives()) {
                 val id = volume.uuid ?: continue
                 if (id in refused) continue

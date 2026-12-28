@@ -33,17 +33,11 @@ class BatteryStore(context: Context) {
 
     fun record(outcome: ReadOutcome) {
         // The user switched keyboards while this read was running.
-        if (outcome.address != address) return
+        if (outcome.address != address || outcome.busy) return
         val now = System.currentTimeMillis()
-        val next = if (outcome.error != null && outcome.readings.isEmpty()) {
-            BatteryState.failed(slots)
-        } else {
-            BatteryState.merge(
-                slots,
-                outcome.labels.zip(outcome.readings.map { it.percent }),
-                now
-            )
-        }
+        val next = BatteryState.record(
+            slots, outcome.labels.zip(outcome.readings.map { it.percent }), outcome.error, outcome.described, now
+        )
         prefs.edit().putString("slots", BatteryState.encode(next))
             .putString("log_$address", BatteryState.encodeLog(BatteryState.log(log, next, now)))
             .apply()

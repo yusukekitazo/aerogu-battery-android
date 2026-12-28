@@ -53,6 +53,13 @@ export class Project {
       });
       if (keys.length === count) return keys;
     }
+    for (const path of this.paths(/\.json$/)) {
+      try {
+        const layouts = Object.values(JSON.parse(this.files[path]).layouts) as { layout: Partial<Key>[] }[];
+        const found = layouts.find((l) => l.layout.length === count)?.layout;
+        if (found?.every((k) => Number.isFinite(k.x) && Number.isFinite(k.y))) return found.map((k) => ({ x: k.x!, y: k.y!, w: k.w ?? 1, h: k.h ?? 1, r: k.r ?? 0, rx: k.rx ?? 0, ry: k.ry ?? 0 }));
+      } catch { /* another kind of file */ }
+    }
     const per = 10;
     return Array.from({ length: count }, (_, i) => ({ x: (i % per) + (i % per >= per / 2 ? 1 : 0), y: Math.floor(i / per), w: 1, h: 1, r: 0, rx: 0, ry: 0 }));
   }

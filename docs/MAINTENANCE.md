@@ -33,7 +33,7 @@ cd studio && npm ci && npm run typecheck && npm test && npm run build
 AEROGU_FW=<本物の.uf2が4つ入ったフォルダ> bash tools/e2e/run.sh
 ```
 
-`AEROGU_FW` には、キーボードのリポジトリの `firmware/` か、ビルド結果の `firmware` を展開したものを使う。画像は `tools/e2e/out/` に出る。最後に `ALL DONE` と出ても、各行の内容と画像は目で見る。
+`AEROGU_FW` には、キーボードのリポジトリの `firmware/` か、ビルド結果の `firmware` を展開したものを使う。画像は `tools/e2e/out/` に出る。`ui6.py` は失敗したときの動きの検査で、`FAIL` が出たら直す。最後に `ALL DONE` と出ても、各行の内容と画像は目で見る。
 
 ### エミュレーター
 

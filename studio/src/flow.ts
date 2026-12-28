@@ -71,7 +71,9 @@ export function projectPaths(all: string[], keymap: string): string[] {
   const use = own.length ? own : folders.length === 1 ? folders : [];
   const config = keymap.includes("/") ? keymap.slice(0, keymap.lastIndexOf("/") + 1) : "";
   const conf = all.filter((p) => p.startsWith(config) && !p.slice(config.length).includes("/") && p.endsWith(".conf") && plain(p.slice(config.length)).startsWith(name));
-  return [keymap, ...shields.filter((p) => use.includes(folder(p)) && (!conf.length || !p.endsWith(".conf"))), ...conf];
+  // Where the keys sit, for shields without a physical layout of their own (keymap-editor's file).
+  const places = all.filter((p) => p === `${keymap.replace(/\.keymap$/, "")}.json`);
+  return [keymap, ...places, ...shields.filter((p) => use.includes(folder(p)) && (!conf.length || !p.endsWith(".conf"))), ...conf];
 }
 
 export async function loadProject(gh: Github, t: Target): Promise<Loaded> {
@@ -87,17 +89,31 @@ export async function loadProject(gh: Github, t: Target): Promise<Loaded> {
   return { files, entries };
 }
 
+/** The name git gives a file's content. */
+export async function blobSha(content: string): Promise<string> {
+  const body = new TextEncoder().encode(content), head = new TextEncoder().encode(`blob ${body.length}\0`);
+  const all = new Uint8Array(head.length + body.length);
+  all.set(head); all.set(body, head.length);
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-1", all))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * All files in one commit, so there is one build. `expected` are the versions
  * the edit is based on: nothing is written if anyone changed them since.
+ * A phone can lose GitHub's answer after the change went in; asking again then
+ * finds the files as wanted and goes on from there.
  */
 export async function commitFiles(gh: Github, t: Target, files: Files, expected: Loaded["entries"], message: string): Promise<{ commit: string; entries: Loaded["entries"] }> {
   const base = `/repos/${t.repo}/git`;
   const branch = t.branch.split("/").map(encodeURIComponent).join("/");
   const head = (await json<{ object: { sha: string } }>(gh, "GET", `${base}/ref/heads/${branch}`)).object.sha;
   const now = await tree(gh, t.repo, head);
+  const entries: Loaded["entries"] = {};
+  for (const [path, content] of Object.entries(files)) entries[path] = { sha: await blobSha(content), mode: expected[path].mode };
+  const at = (path: string) => now.find((e) => e.path === path)?.sha;
+  if (Object.keys(files).every((p) => at(p) === entries[p].sha)) return { commit: head, entries };
   for (const path of Object.keys(files)) {
-    if (now.find((e) => e.path === path)?.sha !== expected[path]?.sha) throw new FlowError("GitHubのファイルが、ほかで変更されています。読み込み直してください。");
+    if (at(path) !== expected[path]?.sha) throw new FlowError("GitHubのファイルが、ほかで変更されています。読み込み直してください。");
   }
   const parent = await json<{ tree: { sha: string } }>(gh, "GET", `${base}/commits/${head}`);
   const made = await json<{ sha: string }>(gh, "POST", `${base}/trees`, {
@@ -106,8 +122,7 @@ export async function commitFiles(gh: Github, t: Target, files: Files, expected:
   });
   const commit = await json<{ sha: string }>(gh, "POST", `${base}/commits`, { message, tree: made.sha, parents: [head] });
   await json(gh, "PATCH", `${base}/refs/heads/${branch}`, { sha: commit.sha, force: false });
-  const after = await tree(gh, t.repo, made.sha);
-  return { commit: commit.sha, entries: Object.fromEntries(Object.keys(files).map((p) => [p, { sha: after.find((e) => e.path === p)!.sha, mode: expected[p].mode }])) };
+  return { commit: commit.sha, entries };
 }
 
 export const commitMessage = (changes: Change[]) =>

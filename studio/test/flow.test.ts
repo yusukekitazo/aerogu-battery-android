@@ -21,9 +21,9 @@ test("repository and keymap are found from the keyboard's name", async () => {
 
 /** Just enough of GitHub's git database. */
 function fakeGit(initial: Record<string, string>) {
-  const sha = (s: string) => createHash("sha1").update(s).digest("hex");
+  const sha = (s: string) => createHash("sha1").update(s).digest("hex"), blob = (s: string) => sha(`blob ${Buffer.byteLength(s)}\0${s}`);
   const blobs = new Map<string, string>(), trees = new Map<string, Record<string, string>>(), commits = new Map<string, { tree: string; message: string }>();
-  const addTree = (files: Record<string, string>) => { const id = sha(JSON.stringify(files)); trees.set(id, files); for (const c of Object.values(files)) blobs.set(sha(c), c); return id; };
+  const addTree = (files: Record<string, string>) => { const id = sha(JSON.stringify(files)); trees.set(id, files); for (const c of Object.values(files)) blobs.set(blob(c), c); return id; };
   const addCommit = (tree: string, message: string) => { const id = sha(tree + message + commits.size); commits.set(id, { tree, message }); return id; };
   const state = { head: addCommit(addTree(initial), "init"), get files() { return trees.get(commits.get(state.head)!.tree)!; }, commits, push(f: Record<string, string>) { state.head = addCommit(addTree({ ...state.files, ...f }), "other"); } };
   const gh: Github = async (method, path, body: any) => {
@@ -36,7 +36,7 @@ function fakeGit(initial: Record<string, string>) {
     if (p.startsWith("/blobs/")) return ok({ content: Buffer.from(blobs.get(p.split("/")[2])!).toString("base64").replace(/(.{10})/g, "$1\n") });
     const id = p.split("/")[2].split("?")[0];
     const files = trees.get(id === "main" ? commits.get(state.head)!.tree : commits.get(id)?.tree ?? id)!;
-    return ok({ tree: Object.entries(files).map(([path, c]) => ({ path, sha: sha(c), type: "blob", mode: path.endsWith(".conf") ? "100755" : "100644" })) });
+    return ok({ tree: Object.entries(files).map(([path, c]) => ({ path, sha: blob(c), type: "blob", mode: path.endsWith(".conf") ? "100755" : "100644" })) });
   };
   return { gh, state };
 }
@@ -84,4 +84,19 @@ test("artifact and half selection", async () => {
   assert.equal(centralFile(["a.uf2", "b.uf2"]), null);
   assert.equal(centralFile(["a.uf2", "b.uf2"], "b.uf2"), "b.uf2");
   assert.deepEqual(selectable(a34).length, 3);
+});
+
+test("a lost answer from GitHub does not end in a second commit or a false conflict", async () => {
+  const git = fakeGit({ "config/aerogu34.keymap": "a\n" });
+  const { entries } = await loadProject(git.gh, target);
+  const wanted = { "config/aerogu34.keymap": "あ\n" };
+  const lossy: Github = async (m, p, b) => { const r = await git.gh(m, p, b); return m === "PATCH" ? { status: 0, body: "" } : r; };
+  await assert.rejects(commitFiles(lossy, target, wanted, entries, "x"), FlowError);
+  const commits = git.state.commits.size;
+  const again = await commitFiles(git.gh, target, wanted, entries, "x");
+  assert.equal(git.state.commits.size, commits);
+  assert.equal(again.commit, git.state.head);
+  assert.deepEqual(again.entries, (await loadProject(git.gh, target)).entries);
+  git.state.push({ "config/aerogu34.keymap": "someone else\n" });
+  await assert.rejects(commitFiles(git.gh, target, wanted, entries, "x"), /ほかで変更/);
 });

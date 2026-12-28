@@ -31,7 +31,15 @@ class ReadOutcome(
     val batteryServiceCount: Int,
     val error: String?
 ) {
+    /** Another read or the app itself is using the keyboard: this says nothing about it. */
+    val busy: Boolean get() = error == BUSY
+    val described: Boolean get() = readings.none { it.hasDescription && it.description == null }
     val labels: List<String> get() = BatteryLabel.labels(readings.map { it.description })
+
+    companion object {
+        /** Also known to readBattery in studio/src/app.ts. */
+        const val BUSY = "読み取り中です"
+    }
 }
 
 /**
@@ -77,7 +85,7 @@ class BatteryReader(context: Context) {
     fun read(address: String, timeoutMs: Long, done: (ReadOutcome) -> Unit) {
         this.address = address
         if (busy || StudioLink.active > 0) {
-            done(ReadOutcome(address, emptyList(), 0, 0, "読み取り中です"))
+            done(ReadOutcome(address, emptyList(), 0, 0, ReadOutcome.BUSY))
             return
         }
         busy = true

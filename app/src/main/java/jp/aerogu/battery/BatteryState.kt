@@ -72,6 +72,17 @@ object BatteryState {
     /** The latest attempt failed as a whole: keep the values, mark them old. */
     fun failed(previous: List<Slot>): List<Slot> = previous.map { it.copy(fresh = false) }
 
+    /**
+     * One finished read. An interrupted one must change nothing but the age: half of the
+     * descriptions would name the halves "1" and "2", and drop left, right and their graph.
+     *
+     * @param described false when a half's description was announced but could not be read
+     */
+    fun record(
+        previous: List<Slot>, values: List<Pair<String, Int?>>, error: String?, described: Boolean, nowMs: Long
+    ): List<Slot> =
+        if (error != null || !described && previous.isNotEmpty()) failed(previous) else merge(previous, values, nowMs)
+
     /** @param values label to percent (null = that half could not be read) */
     fun merge(previous: List<Slot>, values: List<Pair<String, Int?>>, nowMs: Long): List<Slot> {
         if (values.isEmpty()) return failed(previous)
@@ -104,7 +115,7 @@ object BatteryState {
     private const val LOG_STEP_MS = 30 * 60 * 1000L
 
     fun log(previous: Map<String, List<Sample>>, slots: List<Slot>, nowMs: Long): Map<String, List<Sample>> =
-        slots.associate { s ->
+        previous.mapValues { (_, old) -> old.filter { nowMs - it.timeMs in 0..LOG_MS } } + slots.associate { s ->
             val old = previous[s.label].orEmpty().filter { nowMs - it.timeMs in 0..LOG_MS }
             val due = old.isEmpty() || nowMs - old.last().timeMs >= LOG_STEP_MS
             s.label to if (s.fresh && s.percent != null && !s.unstable && due) {

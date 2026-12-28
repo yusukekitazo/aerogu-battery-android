@@ -249,7 +249,7 @@ class MainActivity : Activity() {
     private fun readBattery(done: (JSONObject) -> Unit) {
         BatteryReader(this).read(store.address.orEmpty(), 20_000L) { outcome ->
             store.record(outcome)
-            BatteryWidget.render(this, outcome.error)
+            BatteryWidget.render(this, outcome.error.takeUnless { outcome.busy })
             done(JSONObject().put("slots", slots()).put("error", outcome.error ?: JSONObject.NULL))
         }
     }
@@ -348,6 +348,9 @@ class MainActivity : Activity() {
                 if (on) window.addFlags(flag) else window.clearFlags(flag)
             }
         }
+
+        @JavascriptInterface
+        fun stopDrive() = flasher.stop()
 
         @JavascriptInterface
         fun call(id: Int, kind: String, argument: String) {
