@@ -42,7 +42,7 @@ adb shell cmd uimode night yes; shot night 4
 python3 tap.py '反映 1'; shot openfw 5; adb shell input keyevent HOME; sleep 2
 adb shell input swipe 540 1700 540 300 150; shot drawer 4; adb shell input keyevent HOME; sleep 1
 adb shell am start -n $P/.MainActivity > /dev/null; sleep 2; python3 tap.py ホーム; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1
-python3 tap.py '画面の明るさ.*'; sleep 1; python3 tap.py 'ライト'; shot themelight 2; adb shell input keyevent HOME; shot forcedlight 4
+python3 tap.py '画面の明るさ.*'; sleep 1; python3 tap.py 'ライト'; shot themelight 2; adb shell input keyevent HOME; sleep 2; shot fl0 1; adb shell input swipe 950 1000 100 1000 200; shot forcedlight 3; adb shell input swipe 950 1000 100 1000 200; shot fl2 3
 adb shell dumpsys jobscheduler | grep -A2 "$P/.BatteryJob" | head -6
 adb shell cmd jobscheduler run -f $P 1; shot home2 6
 adb logcat -d | grep -E "AndroidRuntime|FATAL|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|AppWidgetHostView|InflateException|RemoteViews" | head -40
