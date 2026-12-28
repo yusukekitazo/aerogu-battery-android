@@ -22,7 +22,7 @@ ZMK分割キーボード（aerogu34など）用のAndroidアプリ。PCなしで
 - 書き換えるのは該当する値だけ。コメントや並びは残す（`studio/src/dts.ts`、`model.ts`）
 - ビルドに失敗したら、GitHubを自動で元に戻す。ほかで変わっていたら書かない
 - `settings_reset` は選択肢に出さない。FWはUF2の中身（nRF52840用、書き込み先、欠け）を調べてから書き込む
-- ペアリングの解除はしない。本体に保存された割り当ては、確認画面で押したときだけ消す
+- ペアリングは、一覧を見て確認画面で押したときだけ消す（zmk-module-ble-management。左右のつながりは消さない）。本体に保存された割り当ては、確認画面で押したときだけ消す
 
 ## 変えられないもの
 
@@ -57,4 +57,6 @@ AGPL-3.0（[LICENSE](LICENSE)）
 
 画面の見た目と、USBシリアルの書き込み手順（`serialDfu`）は [4mplelab/zmk-feature-web-firmware-updater](https://github.com/4mplelab/zmk-feature-web-firmware-updater) から（MIT License、Copyright (c) 2024 The ZMK Contributors、2026 4mple Lab、2026 cormoran）。書き込み手順の元は adafruit-nrfutil（BSD-3-Clause）。
 
-書体: Zen Kaku Gothic New、Roboto、Roboto Mono（SIL Open Font License 1.1）
+ウィジェットは `WidgetFace.kt` が大きさに合わせて1枚の絵として描く。
+
+書体: Chakra Petch（ウィジェット）、Zen Kaku Gothic New、Roboto、Roboto Mono（SIL Open Font License 1.1）

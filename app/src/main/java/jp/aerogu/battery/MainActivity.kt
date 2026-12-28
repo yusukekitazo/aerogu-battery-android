@@ -294,6 +294,12 @@ class MainActivity : Activity() {
             main.post { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
         }
 
+        /** Removing a pairing on the phone's side is up to the user. */
+        @JavascriptInterface
+        fun openBluetooth() {
+            main.post { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+        }
+
         @JavascriptInterface
         fun addWidget(size: String) {
             main.post {

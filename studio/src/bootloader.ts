@@ -1,6 +1,6 @@
-// The two custom calls the app makes itself: which firmware is running
-// (zmk-feature-device-info) and restarting into the bootloader
-// (zmk-module-devtool). Neither needs Studio to be unlocked.
+// The custom calls the app makes itself: which firmware is running
+// (zmk-feature-device-info), restarting into the bootloader (zmk-module-devtool)
+// and removing pairings (zmk-module-ble-management). None needs Studio to be unlocked.
 import type { ByteTransport } from "./guard";
 import { readSubsystems } from "./guard";
 import { bytesField, deframer, fields, frame, varintField } from "./wire";
@@ -8,8 +8,10 @@ import { bytesField, deframer, fields, frame, varintField } from "./wire";
 const request = (id: number, custom: number[]) =>
   frame(Uint8Array.from([...varintField(1, id), ...bytesField(100, custom)]));
 
-/** One call to a custom module: its raw answer, null without one, undefined when the module is missing. */
-async function custom(transport: ByteTransport, module: string, payload: number[], timeoutMs: number): Promise<Uint8Array | null | undefined> {
+type Call = (payload: number[], timeoutMs?: number) => Promise<Uint8Array | null>;
+
+/** Calls to one custom module: each gives the module's answer, or null without one. Undefined when the module is missing. */
+async function custom(transport: ByteTransport, module: string, timeoutMs: number): Promise<Call | undefined> {
   const subsystems = new Map<number, string>();
   const reader = transport.readable.getReader();
   const writer = transport.writable.getWriter();
@@ -21,39 +23,78 @@ async function custom(transport: ByteTransport, module: string, payload: number[
       if (reply) answers.set(fields(reply).find((f) => f.no === 1)?.value ?? 0, reply);
     } catch { /* not for us */ }
   });
-  const until = async (done: () => boolean) => {
-    const end = Date.now() + timeoutMs;
+  // A read that ran into a timeout stays pending and serves the next call.
+  let pending: ReturnType<typeof reader.read> | null = null;
+  const until = async (done: () => boolean, ms: number) => {
+    const end = Date.now() + ms;
     while (!done()) {
       const left = end - Date.now();
       if (left <= 0) return false;
-      const r = await Promise.race([reader.read(), new Promise<null>((ok) => setTimeout(ok, left, null))]);
-      if (!r || r.done) return done();
+      pending ??= reader.read();
+      const r = await Promise.race([pending, new Promise<null>((ok) => setTimeout(ok, left, null))]);
+      if (!r) return done();
+      pending = null;
+      if (r.done) return done();
       feed(r.value);
     }
     return true;
   };
   await writer.write(request(1, bytesField(1, [])));
-  if (!(await until(() => subsystems.size > 0))) return undefined;
+  if (!(await until(() => subsystems.size > 0, timeoutMs))) return undefined;
   const index = [...subsystems].find(([, name]) => name === module)?.[0];
   if (index === undefined) return undefined;
-  await writer.write(request(2, bytesField(2, [...varintField(1, index), ...bytesField(2, payload)])));
-  await until(() => answers.has(2));
-  return answers.get(2) ?? null;
+  let id = 1;
+  return async (payload, ms = timeoutMs) => {
+    const own = ++id;
+    await writer.write(request(own, bytesField(2, [...varintField(1, index), ...bytesField(2, payload)])));
+    await until(() => answers.has(own), ms);
+    // Response.custom.call.payload
+    let m = answers.get(own);
+    for (const no of [100, 2, 2]) m = m && fields(m).find((f) => f.no === no)?.bytes;
+    return m ?? null;
+  };
 }
 
 /** Resolves true once the request was delivered, false when the keyboard lacks the module. */
-export const enterBootloader = async (transport: ByteTransport, timeoutMs = 8000): Promise<boolean> =>
-  (await custom(transport, "cormoran__devtool", bytesField(2, []), timeoutMs)) !== undefined;
+export async function enterBootloader(transport: ByteTransport, timeoutMs = 8000): Promise<boolean> {
+  const call = await custom(transport, "cormoran__devtool", timeoutMs);
+  if (!call) return false;
+  await call(bytesField(2, []));
+  return true;
+}
+
+export interface Pairing { index: number; name: string; address: string; connected: boolean; active: boolean }
+
+/** The devices the keyboard is paired with. Null when its firmware cannot tell. */
+export async function readPairings(transport: ByteTransport, timeoutMs = 8000): Promise<{ list: Pairing[]; unpair(p: Pairing): Promise<boolean | null> } | null> {
+  const call = await custom(transport, "cormoran_ble", timeoutMs);
+  const reply = await call?.(bytesField(1, []));
+  const found = reply && fields(reply).find((f) => f.no === 2)?.bytes;
+  if (!call || !found) return null;
+  const list = fields(found).filter((f) => f.no === 1).map(({ bytes }) => {
+    const all = fields(bytes!), text = (no: number) => new TextDecoder().decode(all.find((f) => f.no === no)?.bytes);
+    const on = (no: number) => !!all.find((f) => f.no === no)?.value;
+    return { index: all.find((f) => f.no === 1)?.value ?? 0, name: text(2), address: text(3), connected: on(4), open: on(5), active: on(6) };
+  });
+  return {
+    list: list.filter((p) => !p.open).map(({ open, ...p }) => p),
+    /** Null: no answer. Expected for the phone's own pairing, which ends the connection. */
+    async unpair(p) {
+      const answer = await call(bytesField(4, varintField(1, p.index)));
+      if (!answer) return null;
+      const done = fields(answer).find((f) => f.no === 5)?.bytes;
+      return !!done && !!fields(done).find((f) => f.no === 1)?.value;
+    },
+  };
+}
 
 export interface Build { /** Version of the keyboard's repository, usually a short commit. */ version: string; time: string }
 
 /** The firmware running on the half the phone is connected to; null when it cannot tell. */
 export async function readBuild(transport: ByteTransport, timeoutMs = 8000): Promise<Build | null> {
-  const reply = await custom(transport, "zmk__device_info", bytesField(1, []), timeoutMs);
-  if (!reply) return null;
-  // Response.custom.call.payload > device_info > build
-  let m: Uint8Array | undefined = reply;
-  for (const no of [100, 2, 2, 2, 1]) m = m && fields(m).find((f) => f.no === no)?.bytes;
+  let m = await (await custom(transport, "zmk__device_info", timeoutMs))?.(bytesField(1, [])) ?? undefined;
+  // device_info > build
+  for (const no of [2, 1]) m = m && fields(m).find((f) => f.no === no)?.bytes;
   if (!m) return null;
   const text = (no: number) => new TextDecoder().decode(fields(m!).find((f) => f.no === no)?.bytes);
   return { version: text(3), time: text(8) };
