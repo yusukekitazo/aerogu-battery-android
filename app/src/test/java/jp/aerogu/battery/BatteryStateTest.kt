@@ -22,19 +22,38 @@ class BatteryStateTest {
     }
 
     @Test
-    fun realReadingsOf20261227AreUnstableOnTheRightOnly() {
+    fun swingingReadingsShowTheMiddle() {
         val slots = run(
-            Triple(0L, 89, 0), Triple(13 * minute, 89, 44),
-            Triple(13 * minute + 23_000, 89, 41), Triple(13 * minute + 35_000, 90, 84)
+            Triple(0L, 89, 80), Triple(minute, 89, 44),
+            Triple(minute + 23_000, 89, 41), Triple(minute + 35_000, 90, 84)
         )
-        assertEquals(listOf("L 90%", "R 測定不安定"), slots.map { it.text })
+        assertEquals(listOf("L 90%", "R 約80%"), slots.map { it.text })
+        assertEquals("R 82%", (0..1).fold(slots) { s, i ->
+            BatteryState.merge(s, listOf("L" to 90, "R" to 82), (10 + i) * minute)
+        }[1].text)
+    }
+
+    @Test
+    fun oneStepIsACableAndNotUnstable() {
+        assertEquals("R 95%", run(Triple(0L, 89, 70), Triple(minute, 89, 95), Triple(2 * minute, 89, 95))[1].text)
+    }
+
+    @Test
+    fun zeroAfterRestartKeepsTheOldValueUnlessItLasts() {
+        val slots = run(Triple(0L, 89, 72), Triple(minute, 89, 0))
+        assertEquals("R 72%", slots[1].text)
+        assertFalse(slots[1].fresh)
+        assertFalse(run(Triple(0L, 89, 72), Triple(minute, 89, 0), Triple(2 * minute, 89, 71))[1].unstable)
+        assertEquals("R 0%", run(Triple(0L, 89, 72), Triple(minute, 89, 0), Triple(5 * minute, 89, 0))[1].text)
+        assertEquals("R --", run(Triple(0L, 89, 0))[1].text)
+        assertEquals("R 0%", run(Triple(0L, 89, 5), Triple(minute, 89, 0))[1].text)
     }
 
     @Test
     fun lowFromTwentyPercent() {
         val slots = run(Triple(0L, 20, 21))
         assertEquals(listOf(true, false), slots.map { it.low })
-        assertFalse(run(Triple(0L, 89, 84), Triple(minute, 89, 5))[1].low)
+        assertFalse(run(Triple(0L, 89, 84), Triple(minute, 89, 5), Triple(2 * minute, 89, 80))[1].low)
     }
 
     @Test

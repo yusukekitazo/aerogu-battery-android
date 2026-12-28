@@ -1,6 +1,6 @@
 // The app's screens. State lives in `s`; every change redraws the screen.
 import { connectNative } from "./ble";
-import { commitOf, enterBootloader, readBuild, readPairings, type Pairing } from "./bootloader";
+import { builtFrom, commitOf, enterBootloader, readBuild, readPairings, type Pairing } from "./bootloader";
 import { FirmwareError, roleOf, serialDfu, uf2ToImage, type FirmwareImage } from "./firmware";
 import {
   centralFile, commitFiles, commitMessage, firmwareArtifact, FlowError, goodRuns, listKeymaps, listRepos, loadProject,
@@ -369,9 +369,11 @@ async function readVersion() {
     quiet.abort(); quiet = null;
     if (!b || info !== mine) return;
     s.versionRead = true;
-    const sha = commitOf(b.version) ?? "", before = info.versions?.[side];
-    const known = s.runs?.find((x) => same(x.sha, sha));
-    if (before && !before.checked && before.sha) {
+    const commit = commitOf(b.version), before = info.versions?.[side];
+    const known = commit ? s.runs?.find((x) => same(x.sha, commit)) : builtFrom(b.time, s.runs ?? []);
+    const sha = commit ?? known?.sha ?? "";
+    // Without a commit and without a matching build nothing can be said about the last write.
+    if (sha && before && !before.checked && before.sha) {
       s.notice = same(before.sha, sha) ? "" : `${sideWord(side)}はまだ前の版（${b.version}）で動いています。もう一度書き込んでください。`;
       s.good = same(before.sha, sha) ? `${sideWord(side)}が新しい版で動いていることを、キーボードから読んで確かめました。` : "";
     }
@@ -396,12 +398,12 @@ function batteryView() {
   const sides = split(allKeys());
   const half = (ids: number[], letter: string, side: string, name: string) => {
     const slot = info.slots.find((x) => x.label === letter);
-    const pct = slot && !slot.unstable ? slot.percent : null;
+    const pct = slot ? slot.percent : null;
     return div(`half ${slot && !slot.fresh ? "old" : ""}`,
-      div("half-head", el("span", { className: "label" }, side), slot?.unstable ? chip("測定不安定", "warn") : pct !== null && slot!.low ? chip("要充電", "danger") : slot && !slot.fresh ? chip("前回の値") : null),
+      div("half-head", el("span", { className: "label" }, side), slot?.unstable ? chip("ゆれています", "warn") : pct !== null && slot!.low ? chip("要充電", "danger") : slot && !slot.fresh ? chip("前回の値") : null),
       picture(ids, pct ?? 0, !!slot?.low),
       div("half-foot", el("strong", null, name)),
-      el("span", { className: "pct" }, pct === null ? "--" : `${pct}%`),
+      el("span", { className: "pct" }, pct === null ? "--" : `${slot!.unstable ? "約" : ""}${pct}%`),
       div(`bar ${slot?.low ? "low" : ""}`, el("div", { style: { width: `${pct ?? 0}%` } })),
       info.hasToken && versionView(letter === "L" ? "left" : "right"));
   };

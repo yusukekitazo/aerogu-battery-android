@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { commitOf, readBuild, readPairings } from "../src/bootloader";
+import { builtFrom, commitOf, readBuild, readPairings } from "../src/bootloader";
 import { crc16, FirmwareError, hciPacket, roleOf, serialDfu, uf2ToImage } from "../src/firmware";
 import { bytesField, varintField } from "../src/wire";
 import { bootloader, uf2 } from "./bootloader";
@@ -61,4 +61,12 @@ test("pairings: only used ones are listed and removed", async () => {
   assert.equal(await found.unpair(found.list[2]), true);
   assert.deepEqual(k.unpaired, [0, 1, 2]);
   assert.equal(await readPairings(fake(() => listing(["zmk__device_info"])).t, 200), null);
+});
+
+test("a build without a commit is matched by its time", () => {
+  const runs = [{ sha: "c", time: "2026-12-19T00:40:00Z" }, { sha: "b", time: "2026-12-19T00:07:00Z" }, { sha: "a", time: "2026-12-18T00:00:00Z" }];
+  assert.equal(builtFrom("2026-12-19T00:16:00Z", runs)?.sha, "b");
+  assert.equal(builtFrom("2026-12-19T00:45:00Z", runs)?.sha, "c");
+  assert.equal(builtFrom("2026-12-18T09:00:00Z", runs), undefined);
+  assert.equal(builtFrom("", runs), undefined);
 });

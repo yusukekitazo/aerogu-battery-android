@@ -221,7 +221,7 @@ class WidgetFace(context: Context, night: Boolean) {
         val n = floor((x2 - x) / 7).toInt().coerceIn(6, 20)
         val pitch = (x2 - x) / n
         val lean = height * .45f
-        val percent = if (slot.unstable) 0 else slot.percent ?: 0
+        val percent = slot.shown ?: 0
         val lit = max(if (percent > 0) 1 else 0, (percent / 100f * n).roundToInt())
         val on = if (slot.low) c.low else if (slot.fresh) c.on else c.dim
         for (i in 0 until n) {
@@ -234,14 +234,11 @@ class WidgetFace(context: Context, night: Boolean) {
         }
     }
 
-    private fun shown(slot: Slot) = if (slot.unstable) null else slot.percent
-
     private fun number(slot: Slot, x: Float, base: Float, size: Float, center: Boolean = false) {
-        val percent = shown(slot)
+        val percent = slot.shown
         if (percent == null) {
-            val word = slot.unstable
             text(
-                if (word) "不安定" else "--", x, base, if (word) min(size * .5f, 16f) else size, c.sub,
+                "--", x, base, size, c.sub,
                 if (center) Paint.Align.CENTER else Paint.Align.LEFT, strong = true
             )
             return

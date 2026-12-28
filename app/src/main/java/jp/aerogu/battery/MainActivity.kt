@@ -142,7 +142,7 @@ class MainActivity : Activity() {
     private fun parsed(json: String?): Any = json?.let { JSONObject(it) } ?: JSONObject.NULL
 
     private fun slots() = JSONArray(store.slots.map {
-        JSONObject().put("label", it.label).put("percent", it.percent ?: JSONObject.NULL)
+        JSONObject().put("label", it.label).put("percent", it.shown ?: JSONObject.NULL)
             .put("fresh", it.fresh).put("low", it.low).put("unstable", it.unstable)
             .put("timeMs", it.timeMs)
     })
