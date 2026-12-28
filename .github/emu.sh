@@ -40,14 +40,12 @@ for t in 4×3 4×2 4×1 2×3 2×2 2×1 1×1; do python3 tap.py "$t.*"; sleep 4; 
 adb shell input keyevent HOME; shot home 4; adb shell input swipe 100 1200 900 1200 200; shot pageA 3; adb shell input swipe 900 1200 100 1200 200; sleep 2
 adb shell cmd uimode night yes; shot night 4
 adb shell cmd uimode night no; adb shell input keyevent HOME
-svc() { echo "SVC $1: $(adb shell dumpsys activity services $P | grep -E 'ServiceRecord|isForeground|foregroundServiceType|types=' | tr -s ' ' | tr '\n' ';' | cut -c1-300)"; }
-svc off
+jobs_() { echo "JOBS $1: $(adb shell dumpsys jobscheduler $P | grep -E 'JOB #u0a[0-9]+/[0-9]+|Minimum latency|PERIODIC|TIMING_DELAY|TIME=' | grep -E 'JOB #|PERIODIC|TIME=' | tr -s ' ' | tr '\n' ';' | cut -c1-900)"; }
 adb shell am start -n $P/.MainActivity > /dev/null; sleep 2; python3 tap.py ホーム; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1
-python3 tap.py 'ウィジェットの残量.*'; shot live 2; python3 tap.py 'リアルタイム ?(使用中)?'; shot ask 3; python3 tap.py 'Allow|許可'; shot liveon 2; svc on
-adb shell cmd statusbar expand-notifications; shot notes 3; adb shell cmd statusbar collapse; adb shell input keyevent HOME; sleep 5; svc home
-adb shell dumpsys notification --noredact | grep -A12 "pkg=$P" | grep -E 'channel|title|text|flags' | head
-sleep 65; svc "after a minute without a keyboard"
-adb shell am start -n $P/.MainActivity > /dev/null; sleep 4; svc "app opened again"
-python3 tap.py 'ウィジェットの残量.*'; sleep 1; python3 tap.py '15分ごと.*'; sleep 2; svc "turned off"
+jobs_ start
+python3 tap.py 'ウィジェットの残量.*'; sleep 1; python3 tap.py '5分ごと.*'; shot five 2; adb shell input keyevent HOME; sleep 1; jobs_ five
+for i in 3 4 3; do adb shell cmd jobscheduler run -f $P $i; sleep 25; jobs_ "after running $i"; done
+adb shell am start -n $P/.MainActivity > /dev/null; sleep 2; python3 tap.py '30分ごと.*'; sleep 2; jobs_ thirty
+python3 tap.py 'リアルタイム.*'; sleep 2; python3 tap.py 'Allow|許可'; sleep 1; jobs_ live
 adb logcat -d | grep -E "AndroidRuntime|FATAL|ForegroundService|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|AppWidgetHostView|InflateException|RemoteViews" | head -40
 adb emu kill
