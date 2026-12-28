@@ -278,7 +278,7 @@ class WidgetFace(context: Context, night: Boolean) {
         val gaugeTop = y2 - 8 - bar - if (graph) graphHeight + 8 else 0f
         val room = gaugeTop - (y + 16)
         // Both halves in the same size: the longer number decides.
-        val digits = m.units.maxOf { shown(it)?.toString()?.length ?: 2 }
+        val digits = m.units.maxOf { it.shown?.toString()?.length ?: 2 }
         val size = min(min(room * .98f, (x2 - x - 20) / (digits * .62f + .5f)), 54f)
         number(slot, x + 9, y + 16 + (room + size * .7f) / 2, size)
         gauge(slot, x + 8, gaugeTop, x2 - 8, bar)
