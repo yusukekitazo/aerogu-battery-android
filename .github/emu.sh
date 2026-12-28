@@ -43,7 +43,7 @@ adb shell cmd uimode night no; adb shell input keyevent HOME
 svc() { echo "SVC $1: $(adb shell dumpsys activity services $P | grep -E 'ServiceRecord|isForeground|foregroundServiceType|types=' | tr -s ' ' | tr '\n' ';' | cut -c1-300)"; }
 svc off
 adb shell am start -n $P/.MainActivity > /dev/null; sleep 2; python3 tap.py ホーム; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1
-python3 tap.py 'ウィジェットの残量.*'; shot live 2; python3 tap.py 'リアルタイム.*'; shot ask 3; python3 tap.py 'Allow|許可'; shot liveon 2; svc on
+python3 tap.py 'ウィジェットの残量.*'; shot live 2; python3 tap.py 'リアルタイム ?(使用中)?'; shot ask 3; python3 tap.py 'Allow|許可'; shot liveon 2; svc on
 adb shell cmd statusbar expand-notifications; shot notes 3; adb shell cmd statusbar collapse; adb shell input keyevent HOME; sleep 5; svc home
 adb shell dumpsys notification --noredact | grep -A12 "pkg=$P" | grep -E 'channel|title|text|flags' | head
 sleep 65; svc "after a minute without a keyboard"
