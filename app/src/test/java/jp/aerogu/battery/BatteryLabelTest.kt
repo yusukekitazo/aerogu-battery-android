@@ -17,4 +17,12 @@ class BatteryLabelTest {
         assertEquals(listOf("1"), BatteryLabel.labels(listOf(null)))
         assertEquals(emptyList<String>(), BatteryLabel.labels(emptyList()))
     }
+
+    @Test
+    fun oneLineForTheNotification() {
+        val slot = { label: String, percent: Int? -> Slot(label, percent, 0L, true) }
+        assertEquals("左 89%　右 --", BatteryLabel.sentence(listOf(slot("L", 89), slot("R", null))))
+        assertEquals("61%", BatteryLabel.sentence(listOf(slot("1", 61))))
+        assertEquals("", BatteryLabel.sentence(emptyList()))
+    }
 }

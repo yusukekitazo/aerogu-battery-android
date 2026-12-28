@@ -38,6 +38,8 @@ main > * { flex: none; }
 .top h1 { font-size: 24px; font-weight: 700; line-height: 1.35; letter-spacing: -.01em; }
 .top.sub-page { justify-content: flex-start; }
 .top.sub-page h1 { font-size: 20px; }
+.top.brand { justify-content: flex-start; gap: 14px; }
+.app-icon { flex: none; width: 52px; height: 52px; border-radius: 13px; background: url("./icon.png") center / cover; }
 .eyebrow { font: 700 11px/1.4 var(--font); letter-spacing: .2em; color: var(--muted); text-transform: uppercase; }
 .lead, .note { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .back { flex: none; width: 44px; padding: 0; display: grid; place-items: center; }
@@ -67,7 +69,7 @@ main > * { flex: none; }
 .half { border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--ground); min-width: 0; }
 .half.now { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 18px var(--accent-soft); }
 .half.wait { opacity: .5; }
-.half-head, .half-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 22px; }
+.half-head, .half-foot { display: flex; justify-content: space-between; align-items: center; gap: 4px 8px; min-height: 22px; flex-wrap: wrap; }
 .label { font: 400 11px/1.4 var(--mono); letter-spacing: .14em; color: var(--muted); }
 .pct { font: 500 26px/1.2 var(--mono); } .pct.words { font: 700 15px/31px var(--font); } .old .pct { color: var(--muted); }
 .bar { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; } .bar div { height: 100%; background: var(--ok); } .bar.low div { background: var(--danger); } .old .bar div { background: var(--muted); }
@@ -114,3 +116,4 @@ nav { flex: none; display: flex; justify-content: center; background: var(--pane
 nav button { flex: 1; max-width: 150px; min-height: 54px; border: 0; background: none; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: var(--muted); }
 nav button[aria-current] { color: var(--text); font-weight: 700; }
 @media (min-width: 560px) { main { padding: 32px 24px 48px; gap: 20px; } .card { padding: 22px 28px; } .half { padding: 14px 16px; } }
+.halves.one { grid-template-columns: 1fr; }

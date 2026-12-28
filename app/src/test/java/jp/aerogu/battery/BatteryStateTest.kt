@@ -83,6 +83,23 @@ class BatteryStateTest {
     }
 
     @Test
+    fun interruptedReadKeepsLeftRightAndTheGraph() {
+        val before = run(Triple(0L, 89, 72))
+        val log = BatteryState.log(emptyMap(), before, 0L)
+        val partial = BatteryLabel.labels(listOf(null, null)).zip(listOf(72, null))
+        for ((error, described) in listOf("時間切れ" to false, null to false)) {
+            val after = BatteryState.record(before, partial, error, described, 40 * minute)
+            assertEquals(listOf("L 89%", "R 72%"), after.map { it.text })
+            assertTrue(after.none { it.fresh })
+            assertEquals(log, BatteryState.log(log, after, 40 * minute))
+        }
+        // Really other batteries now: the old graph stays for its seven days.
+        val other = BatteryState.record(before, listOf("1" to 50), null, true, 40 * minute)
+        assertEquals(listOf("1 50%"), other.map { it.text })
+        assertEquals(setOf("L", "R", "1"), BatteryState.log(log, other, 40 * minute).keys)
+    }
+
+    @Test
     fun logKeepsOneValuePerHalfHourForSevenDays() {
         var log = emptyMap<String, List<Sample>>()
         val day = 24 * 60 * minute

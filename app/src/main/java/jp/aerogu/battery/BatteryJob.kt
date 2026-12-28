@@ -19,7 +19,7 @@ class BatteryJob : JobService() {
         if (address == null || !BatteryWidget.exists(this)) return false
         BatteryReader(this).read(address, 20_000L) { outcome ->
             store.record(outcome)
-            BatteryWidget.render(this, outcome.error)
+            BatteryWidget.render(this, outcome.error.takeUnless { outcome.busy })
             jobFinished(params, false)
         }
         return true
@@ -55,10 +55,12 @@ class BatteryJob : JobService() {
 class ConnectReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
-        if (!BatteryWidget.exists(context) || !BatteryReader.hasPermission(context)) return
+        if (!BatteryReader.hasPermission(context)) return
         @Suppress("DEPRECATION")
         val device: BluetoothDevice? = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
         if (device != null && device.address == BatteryStore(context).address) {
+            BatteryService.sync(context)
+            if (!BatteryWidget.exists(context)) return
             BatteryJob.schedule(context)
             BatteryJob.afterConnecting(context)
         }

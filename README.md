@@ -8,6 +8,8 @@ ZMK分割キーボード（aerogu34など）用のAndroidアプリ。PCなしで
 - 変更をGitHubのソースに書き、FWをビルドし、USBで書き込む
 - 今の版と最新の版を並べ、「最新にする」で両手を順に書き込む。前の版や手元の `.uf2` も書き込める
 
+仕様、直し方、未解決の不具合は [docs/](docs/) にある。作業するAIは先に [AGENTS.md](AGENTS.md) を読む。
+
 ## 書き込み
 
 - ブートローダーのUSBシリアルへ直接送る（`studio/src/firmware.ts`、`UsbLink.kt`）。使えないときはUSBドライブへ写す

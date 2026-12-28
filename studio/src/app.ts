@@ -18,11 +18,17 @@ interface NativeApp {
   select(address: string, name: string): void;
   save(address: string, key: "target" | "job" | "project" | "versions" | "widget", json: string): void;
   setTheme(theme: Theme): void;
+  /** While on, every new battery value arrives in __aeroguBattery. */
+  watch(on: boolean): void;
+  /** Real-time widgets while the app is closed. */
+  setLive(on: boolean): void;
   setToken(token: string): void;
   openUrl(url: string): void;
   addWidget(size: string): void;
   openBluetooth(): void;
   keepAwake(on: boolean): void;
+  /** Ends the wait for the bootloader's drive; a write under way goes on. */
+  stopDrive(): void;
   askPermission(): void;
   call(id: number, kind: string, argument: string): void;
 }
@@ -43,13 +49,13 @@ interface Saved { loaded: Loaded; edited: Files }
 interface Info {
   /** The screen a widget's button asked for, told once. */
   open: string | null;
-  dark: boolean; theme: Theme;
+  dark: boolean; theme: Theme; live: boolean;
   permission: boolean; bluetooth: boolean; devices: { address: string; name: string }[]; address: string | null; name: string;
   hasToken: boolean; slots: Slot[]; target: Target | null; job: Job | null; project: Saved | null;
   versions: Partial<Record<Side, Version>> | null;
 }
 type Screen =
-  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" }
+  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" }
   | { at: "update"; build: Build; halves: Halves; clean: boolean }
   | { at: "combo"; id: string | null; positions: number[]; binding: string | null }
   | { at: "macro"; label: string | null; name: string; steps: string[]; pick: number | null }
@@ -72,7 +78,9 @@ const s = {
   live: "off" as "off" | "connecting" | "on" | "failed", liveNote: "",
   mismatches: null as Mismatch[] | null,
   repos: null as Repo[] | null, paths: null as { repo: Repo; paths: string[] } | null,
-  runs: null as Build[] | null, versionRead: false,
+  runs: null as Build[] | null, versionRead: false, watching: false,
+  /** What the keyboard said about its firmware, until it is matched with a build. */
+  running: null as { version: string; time: string } | null,
   pairings: null as Pairing[] | null,
   file: null as { name: string; size: number; central: boolean | null } | null,
   progress: null as null | { step: number; title: string; detail: string; percent?: number; choices?: { label: string; run: () => void; main?: boolean }[]; done?: boolean },
@@ -102,6 +110,8 @@ const p = (text: string, className = "") => el("p", { className }, text);
 const btn = (text: Child, onclick: () => void, className = "wide", extra: Record<string, unknown> = {}) => el("button", { type: "button", className, onclick, ...extra }, text);
 const svg = (d: string) => { const t = document.createElement("template"); t.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`; return t.content.firstChild!; };
 const go = (screen: Screen) => { s.screen = screen; s.notice = ""; s.good = ""; draw(true); void entered(); };
+/** Screens that carry the app's name rather than a tool's. */
+const brand = (eyebrow: string, title: string) => div("top brand", div("app-icon", ""), div("", el("p", { className: "eyebrow" }, eyebrow), el("h1", null, title)));
 const top = (eyebrow: string, title: string, action?: Child, lead?: string) => div("top", div("", el("p", { className: "eyebrow" }, eyebrow), el("h1", null, title), !!lead && p(lead, "lead")), action);
 const label = (text: string) => div("section-label", text);
 const chip = (text: string, tone = "") => el("span", { className: `chip ${tone}` }, text);
@@ -258,7 +268,8 @@ async function tryKey(layer: number, position: number) {
   if (s.screen.at === "keys") draw();
 }
 
-function stopLive() { quiet?.abort(); quiet = null; live?.close(); live = null; if (s.live !== "failed") s.live = "off"; }
+function unwatch() { AeroguApp.watch(false); s.watching = false; }
+function stopLive() { unwatch(); quiet?.abort(); quiet = null; live?.close(); live = null; if (s.live !== "failed") s.live = "off"; }
 
 async function startLive() {
   if (live?.open || s.live === "connecting" || !project || !info.address || !info.permission) return;
@@ -284,7 +295,7 @@ async function startLive() {
 }
 
 async function entered() {
-  if (s.screen.at === "keys") void startLive(); else stopLive();
+  if (s.screen.at === "keys") { unwatch(); void startLive(); } else stopLive();
   if (s.screen.at === "home") void readBattery();
   if (s.screen.at === "pairings") void loadPairings();
   if (s.screen.at === "history" && info.target) {
@@ -319,10 +330,13 @@ async function reload(dropEdits = false) {
     const fresh = await loadProject(gh, info.target!);
     if (info !== mine) return;
     const edited = info.project?.edited ?? {};
-    const moved = Object.keys(edited).some((f) => fresh.entries[f]?.sha !== info.project!.loaded.entries[f]?.sha);
+    // GitHub already holds exactly these edits: its answer to the commit got lost.
+    const there = Object.keys(edited).length > 0 && Object.keys(edited).every((f) => fresh.files[f] === edited[f]);
+    const moved = !there && Object.keys(edited).some((f) => fresh.entries[f]?.sha !== info.project!.loaded.entries[f]?.sha);
     loaded = fresh;
-    project = new Project(fresh.files, info.target!.path, dropEdits || moved ? {} : edited);
+    project = new Project(fresh.files, info.target!.path, dropEdits || moved || there ? {} : edited);
     project.layers(); // fails here, not in the middle of a screen
+    if (there) s.notice = "変更はGitHubに入っています。FWができたら（数分）、「最新にする」でキーボードに書き込んでください。";
     if (moved && !dropEdits) s.notice = "GitHubのファイルがほかで変わっていたため、反映前の変更を取り消しました。";
     persist();
     await loadBuilds().catch(() => {});
@@ -353,14 +367,16 @@ function setVersion(side: Side, v: Version) { info.versions = { ...info.versions
 async function loadBuilds() {
   const mine = info;
   const runs = await goodRuns(gh, info.target!);
-  if (info === mine) s.runs = runs.map((x) => ({ id: x.id, sha: x.head_sha, title: x.display_title, time: x.created_at }));
+  if (info !== mine) return;
+  s.runs = runs.map((x) => ({ id: x.id, sha: x.head_sha, title: x.display_title, time: x.created_at }));
+  settleVersion();
 }
 
 let quiet: AbortController | null = null;
 /** Asks the connected half which firmware it runs, and compares with what was written last. */
 async function readVersion() {
   if (s.versionRead || s.screen.at !== "home" || s.progress || !info.slots.some((x) => x.fresh)) return;
-  const mine = info, side = centralSide();
+  const mine = info;
   try {
     const transport = await connectNative();
     if (info !== mine || s.screen.at !== "home" || s.progress) return transport.abortController.abort();
@@ -369,45 +385,66 @@ async function readVersion() {
     quiet.abort(); quiet = null;
     if (!b || info !== mine) return;
     s.versionRead = true;
-    const commit = commitOf(b.version), before = info.versions?.[side];
-    const known = commit ? s.runs?.find((x) => same(x.sha, commit)) : builtFrom(b.time, s.runs ?? []);
-    const sha = commit ?? known?.sha ?? "";
-    // Without a commit and without a matching build nothing can be said about the last write.
-    if (sha && before && !before.checked && before.sha) {
-      s.notice = same(before.sha, sha) ? "" : `${sideWord(side)}はまだ前の版（${b.version}）で動いています。もう一度書き込んでください。`;
-      s.good = same(before.sha, sha) ? `${sideWord(side)}が新しい版で動いていることを、キーボードから読んで確かめました。` : "";
-    }
-    setVersion(side, { sha, title: known?.title ?? b.version, time: known?.time ?? b.time, checked: true, id: before?.id });
-    if (s.screen.at === "home") draw();
+    s.running = b;
+    settleVersion();
+    if (s.screen.at === "home" && !s.progress) draw();
   } catch { /* not connected right now: the last known version stays */ }
 }
 
-async function readBattery() {
+/** Matches what the keyboard said with GitHub's builds, whichever of the two arrives last. */
+function settleVersion() {
+  const b = s.running, side = centralSide();
+  if (!b) return;
+  const commit = commitOf(b.version), before = info.versions?.[side];
+  // Without a commit only the list of builds can tell; until it is there the last known version stays.
+  if (!commit && !s.runs) return;
+  const known = commit ? s.runs?.find((x) => same(x.sha, commit)) : builtFrom(b.time, s.runs!);
+  const sha = commit ?? known?.sha ?? "";
+  if (s.runs) s.running = null;
+  // Without a commit and without a matching build nothing can be said about the last write.
+  if (sha && before && !before.checked && before.sha) {
+    s.notice = same(before.sha, sha) ? "" : `${sideWord(side)}はまだ前の版（${b.version || sha.slice(0, 7)}）で動いています。もう一度書き込んでください。`;
+    s.good = same(before.sha, sha) ? `${sideWord(side)}が新しい版で動いていることを、キーボードから読んで確かめました。` : "";
+  }
+  setVersion(side, { sha, title: known?.title ?? b.version, time: known?.time ?? b.time, checked: true, id: before?.id });
+}
+
+async function readBattery(tries = 0) {
   if (s.reading || !info.address || !info.permission) return;
   s.reading = true;
   const mine = info;
   const r = await call<{ slots: Slot[]; error: string | null }>("battery");
   if (info !== mine) return;
   s.reading = false; info.slots = r.slots;
-  if (s.screen.at === "home") draw();
+  // The widget is reading right now: its values are here in a moment.
+  if (r.error === "読み取り中です" && tries < 3) return void setTimeout(() => { if (info === mine && s.screen.at === "home" && !s.progress) void readBattery(tries + 1); }, 3000);
+  if (s.screen.at === "home") { draw(); if (!s.progress) AeroguApp.watch(true); }
   void readVersion();
 }
+/** Told by the phone whenever the keyboard has something new, at least once a minute. */
+(window as any).__aeroguBattery = (r: { slots: Slot[]; error: string | null }) => {
+  info.slots = r.slots; s.watching = !r.error;
+  if (s.screen.at === "home" && !s.progress) draw();
+};
 
 // --- screens --------------------------------------------------------------------
 function batteryView() {
   const sides = split(allKeys());
-  const half = (ids: number[], letter: string, side: string, name: string) => {
-    const slot = info.slots.find((x) => x.label === letter);
+  const half = (ids: number[], slot: Slot | undefined, side: string, name: string, version: Side | null) => {
     const pct = slot ? slot.percent : null;
     return div(`half ${slot && !slot.fresh ? "old" : ""}`,
       div("half-head", el("span", { className: "label" }, side), slot?.unstable ? chip("ゆれています", "warn") : pct !== null && slot!.low ? chip("要充電", "danger") : slot && !slot.fresh ? chip("前回の値") : null),
-      picture(ids, pct ?? 0, !!slot?.low),
+      !!ids.length && picture(ids, pct ?? 0, !!slot?.low),
       div("half-foot", el("strong", null, name)),
       el("span", { className: "pct" }, pct === null ? "--" : `${slot!.unstable ? "約" : ""}${pct}%`),
       div(`bar ${slot?.low ? "low" : ""}`, el("div", { style: { width: `${pct ?? 0}%` } })),
-      info.hasToken && versionView(letter === "L" ? "left" : "right"));
+      info.hasToken && version && versionView(version));
   };
-  return div("halves", half(sides.left, "L", "LEFT", "左手"), half(sides.right, "R", "RIGHT", "右手"));
+  const named = (letter: string) => info.slots.find((x) => x.label === letter);
+  if (info.slots.length === 1 && !named("L") && !named("R")) return div("halves one", half(allKeys().map((_, i) => i), info.slots[0], "BATTERY", "キーボード", centralSide()));
+  // Two or more that the keyboard gives no names: which hand is which is unknown.
+  if (info.slots.length && !named("L") && !named("R")) return div("halves", info.slots.map((x) => half([], x, `BATTERY ${x.label}`, `${x.label}つ目`, null)));
+  return div("halves", half(sides.left, named("L"), "LEFT", "左手", "left"), half(sides.right, named("R"), "RIGHT", "右手", "right"));
 }
 
 const latest = (): Build | null => s.runs?.[0] ?? null;
@@ -433,7 +470,7 @@ const row = (name: string, value: string, onclick: () => void) => btn([el("span"
 
 const views: Record<Screen["at"], () => Child[]> = {
   home() {
-    if (!info.permission) return [top("ZMK Keyboard", "aerogu Studio"), div("card", p("キーボードとつなぐために、「付近のデバイス」の許可が必要です。"), btn("許可する", () => AeroguApp.askPermission(), "wide primary"))];
+    if (!info.permission) return [brand("ZMK Keyboard", "aerogu Studio"), div("card", p("キーボードとつなぐために、「付近のデバイス」の許可が必要です。"), btn("許可する", () => AeroguApp.askPermission(), "wide primary"))];
     if (!info.address) return views.devices();
     const time = Math.max(0, ...info.slots.map((x) => x.timeMs));
     const fresh = info.slots.some((x) => x.fresh);
@@ -442,14 +479,14 @@ const views: Record<Screen["at"], () => Child[]> = {
     const sleepMinutes = project?.get("sleep");
     const status = s.reading && !time ? chip("読み取り中") : fresh ? chip("接続中", "ok") : chip("未接続");
     return [
-      top("aerogu Studio", "キーボード"),
+      brand("aerogu Studio", "キーボード"),
       s.notice && p(s.notice, "notice"),
       s.good && p(s.good, "notice good"),
       s.error && p(s.error, "notice bad"),
       div("card",
         div("card-head", el("h2", null, info.name, status), btn("切り替え", () => go({ at: "devices" }), "ghost")),
         label("BATTERY"), batteryView(),
-        !!clock && p(fresh ? `${clock} に更新` : `${clock} に読んだ値です`, "note")),
+        !!clock && p(fresh ? `${clock} に更新${s.watching ? "・自動で更新中" : ""}` : `${clock} に読んだ値です`, "note")),
       !info.hasToken && div("card", label("SETUP"), p("キーや設定を変えるには、最初に1回だけGitHubとつなぎます。"), btn("GitHubとつなぐ", () => go({ at: "token" }), "wide primary")),
       s.repos && div("card", label("REPOSITORY"), el("h2", null, `${info.name} のリポジトリを選ぶ`), div("list", s.repos.map((r) => row(r.full_name, "", () => void (async () => { s.loading = "読み込み中"; draw(); try { if (await useRepo(r)) { s.loading = ""; await reload(); } } catch (e) { s.error = message(e); s.loading = ""; draw(); } })())))),
       s.paths && div("card", label("KEYMAP"), el("h2", null, "キーマップのファイルを選ぶ"), div("list", s.paths.paths.map((path) => row(path, "", () => { setTarget({ repo: s.paths!.repo.full_name, branch: s.paths!.repo.default_branch, path }); void reload(); })))),
@@ -466,16 +503,17 @@ const views: Record<Screen["at"], () => Child[]> = {
         info.hasToken && row("アクセスキー", "登録済み", () => go({ at: "token" })),
         info.permission && row("ペアリングをすべて消す", "", () => go({ at: "pairings" })),
         row("画面の明るさ", THEMES.find(([t]) => t === info.theme)![1], () => go({ at: "theme" })),
+        row("ウィジェットの残量", info.live ? "リアルタイム" : "15分ごと", () => go({ at: "live" })),
         row("ウィジェットを追加", "", () => go({ at: "widget" })))),
     ];
   },
   devices: () => [
-    info.address ? back({ at: "home" }, "キーボードを選ぶ") : top("ZMK Keyboard", "キーボードを選ぶ"),
+    info.address ? back({ at: "home" }, "キーボードを選ぶ") : brand("ZMK Keyboard", "キーボードを選ぶ"),
     !info.bluetooth && p("Bluetoothをオンにしてください。", "notice"),
     !!info.devices.length && div("card", label("PAIRED"), div("list", info.devices.map((d) => row(d.name, d.address === info.address ? "使用中" : "", () => {
       AeroguApp.select(d.address, d.name);
       info = JSON.parse(AeroguApp.info()) as Info;
-      Object.assign(s, { mismatches: null, repos: null, paths: null, layer: 0, key: 0, error: "", live: "off", loading: "", reading: false, progress: null, notice: "", runs: null, versionRead: false, file: null });
+      Object.assign(s, { mismatches: null, repos: null, paths: null, layer: 0, key: 0, error: "", live: "off", loading: "", reading: false, progress: null, notice: "", runs: null, versionRead: false, running: null, file: null });
       restore(); go({ at: "home" }); void reload();
     })))),
     p("ペアリング済みの機器が出ます。新しいキーボードは、先にスマホのBluetooth設定でペアリングしてください。", "note"),
@@ -668,6 +706,13 @@ const views: Record<Screen["at"], () => Child[]> = {
     !!s.pairings?.length && p("消すと、このスマホともつながらなくなります。使う機器すべてで、登録の解除とペアリングのやり直しが必要です。", "notice"),
     !!s.pairings?.length && btn("すべて消す", confirmUnpair, "wide danger"),
     !!s.error && btn("もう一度読む", () => go({ at: "pairings" })),
+  ],
+  live: () => [
+    back({ at: "home" }, "ウィジェットの残量"),
+    div("card", div("list", ([[false, "15分ごと"], [true, "リアルタイム"]] as const).map(([on, name]) => btn([el("span", { className: "names" }, name), on === info.live ? chip("使用中", "ok") : el("span", null, "")], () => { info.live = on; AeroguApp.setLive(on); draw(); }, "row", { "aria-pressed": on === info.live })))),
+    p("リアルタイムでは、キーボードが残量の変化を知らせるたびに書き換えます。キーボードが残量を測るのは1分ごとです。", "note"),
+    p("つながっている間、残量の通知が1つ出たままになります。Androidの決まりで、常に受け取るには通知が必要です。", "note"),
+    p("アプリのホームは、どちらでも開いている間は自動で更新します。", "note"),
   ],
   theme: () => [
     back({ at: "home" }, "画面の明るさ"),
@@ -862,7 +907,7 @@ function progressView(): Child[] {
 /** The halves being written, for the pictures. */
 let flashing: { file: string; side: Side | null; done: boolean }[] = [];
 const show = (step: number, title: string, detail = "") => { s.progress = { step, title, detail }; draw(); };
-(window as any).__aeroguProgress = (text: string) => { if (s.progress) { s.progress.detail = text; draw(); } };
+(window as any).__aeroguProgress = (text: string) => { if (s.progress) { s.progress.detail = text; if (/書き込んで|再起動/.test(text)) s.progress.choices = undefined; draw(); } };
 const finish = () => { s.progress = null; go({ at: "home" }); };
 
 let running = false;
@@ -931,6 +976,7 @@ async function download() {
   // The contents tell the halves apart, whatever the files are called.
   for (const f of list) {
     const role = roleOf(await imageOf(f.file));
+    if (!role && isSplit()) throw new FlowError(`${f.file} は左右どちらのFWか分かりません。書き込みをやめました。`);
     if (role && role !== (f.central ? "central" : "peripheral")) throw new FlowError(`${f.file} は反対の手のFWです。書き込みをやめました。`);
   }
   setTarget({ ...t, file, other: second });
@@ -987,7 +1033,8 @@ async function askBootloader(): Promise<boolean> {
 async function flash(): Promise<void> {
   if (!info.job!.run) firstStep = 2;
   const [item, ...rest] = info.job!.flash!;
-  if (!flashing.some((f) => f.file === item.file && !f.done)) flashing = info.job!.flash!.map((f) => ({ file: f.file, side: isSplit() ? half(f.central) : null, done: false }));
+  // Pictures of an earlier, given up job must not come back as "done".
+  if (flashing.filter((f) => !f.done).map((f) => f.file).join() !== info.job!.flash!.map((f) => f.file).join()) flashing = info.job!.flash!.map((f) => ({ file: f.file, side: isSplit() ? half(f.central) : null, done: false }));
   const side = half(item.central), word = sideWord(side);
   const image = await imageOf(item.file);
   let device = await bootDevice();
@@ -1014,7 +1061,7 @@ async function flash(): Promise<void> {
   flashing = flashing.map((f) => (f.file === item.file ? { ...f, done: true } : f));
   const job = info.job!;
   setVersion(side, { sha: job.commit ?? "", title: job.title ?? item.file, time: job.time ?? "", checked: false, id: id || info.versions?.[side]?.id });
-  if (item.central) s.versionRead = false;
+  if (item.central) { s.versionRead = false; s.running = null; }
   if (rest.length) {
     setJob({ ...job, flash: rest });
     return flash();
@@ -1033,6 +1080,7 @@ async function writeSerial(device: UsbDevice, item: Flash, image: FirmwareImage,
   try {
     const wrong = isSplit() && line.id && info.versions?.[other(half(item.central))]?.id === line.id;
     if (wrong) throw new FlowError(`つながっているのは${sideWord(other(half(item.central)))}です。${word}につなぎ替えてください。何も書き込んでいません。`);
+    if (isSplit() && line.id && item.id && item.id !== line.id) throw new FlowError(`さっき書き込みを始めた${word}とは、違う手がつながっています。${word}につなぎ替えてください。何も書き込んでいません。`);
     const [first, ...rest] = info.job!.flash!;
     setJob({ ...info.job, flash: [{ ...first, id: line.id || undefined }, ...rest] });
     let shown = -1;
@@ -1054,7 +1102,11 @@ async function writeSerial(device: UsbDevice, item: Flash, image: FirmwareImage,
 /** The old way: the bootloader's USB drive. */
 async function writeDrive(item: Flash, word: string): Promise<string> {
   show(3, `${word}にケーブルをさしてください`, "キーボードのドライブが見つかると、自動で書き込みます。最初の1回だけ、ドライブの使用許可が出ます。");
+  let stopped = false;
+  s.progress!.choices = [{ label: "やめる", run: () => { stopped = true; s.progress!.choices = undefined; draw(); AeroguApp.stopDrive(); } }];
+  draw();
   const result = await call<{ ok: boolean; message: string }>("flash", { file: item.file });
+  if (!result.ok && stopped) throw new Cancelled();
   if (!result.ok) throw new FlowError(result.message);
   return "";
 }

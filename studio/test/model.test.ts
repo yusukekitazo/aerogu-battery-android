@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { parse, walk } from "../src/dts";
+import { projectPaths } from "../src/flow";
 import { Project, setConf, type Files } from "../src/model";
 
 const load = (name: string) => {
@@ -114,4 +115,13 @@ test("conf lines", () => {
   assert.equal(setConf("A=1\n#B\n", { CONFIG_X: "y" }), "A=1\n#B\nCONFIG_X=y\n");
   assert.equal(setConf("CONFIG_X=n\nA=1", { CONFIG_X: "y", CONFIG_Y: null }), "CONFIG_X=y\nA=1");
   assert.equal(setConf("CONFIG_X=n\nA=1\n", { CONFIG_X: null }), "A=1\n");
+});
+
+test("key places come from the keymap's .json when the shield has none", () => {
+  const keymap = readFileSync("test/layouts/moNa2.keymap", "utf8"), json = readFileSync("test/layouts/moNa2.json", "utf8");
+  const n = new Project({ "config/moNa2.keymap": keymap }, "config/moNa2.keymap").layers()[0].bindings.length;
+  const keys = new Project({ "config/moNa2.keymap": keymap, "config/moNa2.json": json }, "config/moNa2.keymap").keys(n);
+  assert.deepEqual([keys.length, keys[5].x, keys[5].y], [n, 8, 1]);
+  assert.equal(new Project({ "config/moNa2.keymap": keymap, "config/moNa2.json": "{" }, "config/moNa2.keymap").keys(n).length, n);
+  assert.deepEqual(projectPaths(["config/moNa2.keymap", "config/moNa2.json", "config/other.json"], "config/moNa2.keymap"), ["config/moNa2.keymap", "config/moNa2.json"]);
 });

@@ -52,7 +52,7 @@ open class BatteryWidget : AppWidgetProvider() {
         BatteryReader(context).read(address, WIDGET_TIMEOUT_MS) { outcome ->
             try {
                 store.record(outcome)
-                render(context, outcome.error)
+                render(context, outcome.error.takeUnless { outcome.busy })
             } finally {
                 pending.finish()
             }
