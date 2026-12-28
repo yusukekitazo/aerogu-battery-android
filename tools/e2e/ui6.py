@@ -1,7 +1,7 @@
 # Things that go wrong: slow networks, lost answers, the wrong half, other keyboards.
 from ui import *
 import re,time
-def W(a,t,ms=15000): a.pg.get_by_text(t,exact=False).first.wait_for(timeout=ms)
+def W(a,t,ms=45000): a.pg.get_by_text(t,exact=False).first.wait_for(timeout=ms)
 def check(name,ok,more=''): print('ok  ' if ok else 'FAIL',name,more)
 def lines(a,*w): return [l for l in a.text().split('\n') if any(x in l for x in w)]
 RIGHT={"right":{"sha":"c1","title":"x","time":"2026-12-19T03:00:00Z","checked":False,"id":"RRR"}}

@@ -1,10 +1,10 @@
 // The app's screens. State lives in `s`; every change redraws the screen.
 import { connectNative } from "./ble";
 import { builtFrom, commitOf, enterBootloader, readBuild, readPairings, type Pairing, preferUsb, readConnections, selectHost } from "./bootloader";
-import { bounced, openSwitches, readHealth, type Health, type Incident, type Switch } from "./diagnostics";
+import { bounced, clearIncidents, openSwitches, readHealth, type Health, type Incident, type Switch } from "./diagnostics";
 import type { ByteTransport } from "./guard";
 import type { Host } from "./bootloader";
-import { SYSTEMS, outcome, type Command, type Hosts, type Layout } from "./hosts";
+import { BY_OS, SYSTEMS, outcome, type Command, type Hosts, type Layout } from "./hosts";
 import { FirmwareError, roleOf, serialDfu, uf2ToImage, type FirmwareImage } from "./firmware";
 import {
   centralFile, commitFiles, commitMessage, firmwareArtifact, FlowError, goodRuns, listKeymaps, listRepos, loadProject,
@@ -12,9 +12,9 @@ import {
 } from "./flow";
 import type { Mismatch } from "./keymap";
 import { Live, LiveError } from "./live";
-import { Project, type Change, type Files, type Key, type Macro, type Setting, FLAVOR_NAMES, FLAVORS, SNAPS, TURN_NAMES, holdName, type ComboTiming, type HoldTiming } from "./model";
+import { Project, type Change, type Files, type Key, type Macro, type Setting, FLAVOR_NAMES, FLAVORS, SNAPS, TURN_NAMES, holdName, type ComboTiming, type HoldTiming, type MacroTiming } from "./model";
 import { decode, isBootloader, isKeyboard, isKnownBoard, Usb, type UsbDevice } from "./usb";
-import { cap, describe, groups, holdChoices, MODS, NOTHING, ownOf, readKey, writeKey } from "./picker";
+import { cap, describe, groups, holdChoices, MODS, NOTHING, ownOf, readKey, typing, writeKey } from "./picker";
 
 /** Implemented by AppBridge.kt. */
 interface NativeApp {
@@ -70,7 +70,7 @@ type Screen =
   /** `target`: the key it was opened from, which gets the result. */
   | { at: "tap"; label: string | null; steps: (string | null)[]; term: number; pick: number; target: { layer: number; key: number } | null }
   | { at: "hold"; label: string; timing: HoldTiming; from: "keys" | "combos" }
-  | { at: "macro"; label: string | null; name: string; steps: string[]; pick: number | null }
+  | { at: "macro"; label: string | null; name: string; steps: string[]; pick: number | null; timing: MacroTiming; text: string }
   | { at: "gesture"; pattern: string };
 
 const waiting = new Map<number, (v: any) => void>();
@@ -96,6 +96,8 @@ const s = {
   running: null as { version: string; time: string } | null,
   pairings: null as Pairing[] | null,
   health: null as Health | null, healthState: "" as "" | "reading" | "failed" | "missing",
+  /** Asked once more before the log is cleared. */
+  sure: false,
   /** `start`: the counts when the screen was opened. Presses since then are the test. */
   switches: null as { start: Switch[]; now: Switch[]; error: string } | null,
   files: null as { name: string; size: number; central: boolean }[] | null,
@@ -164,6 +166,11 @@ function draw(top = false) {
   );
   app.querySelector("main")!.scrollTop = scroll;
   if (lastAt === at) app.querySelectorAll(".seg").forEach((c, i) => { c.scrollLeft = chips[i] ?? 0; });
+  // A row that is wider than the screen starts with what is chosen in view.
+  else app.querySelectorAll<HTMLElement>(".seg").forEach((c) => {
+    const on = c.querySelector<HTMLElement>("[aria-pressed=true]");
+    if (on && c.scrollWidth > c.clientWidth && on.offsetLeft + on.offsetWidth > c.offsetLeft + c.clientWidth) c.scrollLeft = on.offsetLeft - c.offsetLeft - (c.clientWidth - on.offsetWidth) / 2;
+  });
   lastAt = at;
   try { saveWidgetState(); } catch { /* the keymap cannot be read: the screen says so */ }
 }
@@ -259,6 +266,23 @@ function picker(current: string | null, choose: (binding: string) => void, simpl
   ];
 }
 
+/** Kept over redraws: only shows what the ball does, in the phone's own events. */
+let ballBox: HTMLElement | null = null;
+function tryBall(): HTMLElement {
+  if (ballBox) return ballBox;
+  let x = 0, y = 0, across = 0, down = 0;
+  const shown = p("カーソル 横0 縦0　スクロール 横0 縦0", "note"), dot = div("dot"), area = div("ball-area", dot);
+  const show = () => { shown.textContent = `カーソル 横${Math.round(x)} 縦${Math.round(y)}　スクロール 横${Math.round(across)} 縦${Math.round(down)}`; };
+  area.addEventListener("pointermove", (e) => {
+    x += e.movementX; y += e.movementY;
+    const r = area.getBoundingClientRect();
+    dot.style.left = `${e.clientX - r.left}px`; dot.style.top = `${e.clientY - r.top}px`;
+    show();
+  });
+  area.addEventListener("wheel", (e) => { e.preventDefault(); across += e.deltaX; down += e.deltaY; area.style.backgroundPosition = `${-across}px ${-down}px`; show(); }, { passive: false });
+  return (ballBox = div("", area, shown, btn("0に戻す", () => { x = y = across = down = 0; area.style.backgroundPosition = ""; show(); }, "ghost")));
+}
+
 const lists = () => div("seg", (["コンボ", "マクロ", "ダブルタップ", "長押し"] as const).map((t) => btn(t, () => { s.list = t; s.error = ""; draw(); }, "", { "aria-pressed": s.list === t })));
 
 function msSlider(name: string, now: number, min: number, max: number, step: number, set: (n: number) => void) {
@@ -343,6 +367,7 @@ async function startLive() {
     // The keyboard still has the old layers: the numbers would not fit.
     if (!mine.layersMoved) for (const [i, l] of mine.layers().entries()) for (const [k, b] of l.bindings.entries()) if (b !== before[i].bindings[k]) await next.tryKey(i, k, b, mine.files[info.target!.path]);
     s.live = "on";
+    await next.stream((position) => { if (s.screen.at === "keys" && position < mine.layers()[0].bindings.length) { s.key = position; if (!mine.layersMoved) s.layer = Math.min(next!.layer, mine.layers().length - 1); draw(); } }).catch(() => {});
   } catch (e) {
     // Leaving the screen closes the link on purpose; that is not a failure.
     if (live !== next && next) return;
@@ -354,6 +379,7 @@ async function startLive() {
 }
 
 async function entered() {
+  s.sure = false;
   if (s.screen.at === "keys") { unwatch(); void startLive(); } else stopLive();
   if (s.screen.at === "home") void readBattery();
   if (s.screen.at === "pairings") void loadPairings();
@@ -492,6 +518,19 @@ async function loadHealth() {
   if (quiet === link) quiet = null;
   if (info === mine) s.healthState = state;
   if (here()) draw();
+}
+
+async function clearLog() {
+  const mine = info;
+  try {
+    const transport = await connectNative();
+    quiet = transport.abortController;
+    const done = await clearIncidents(transport);
+    transport.abortController.abort(); quiet = null;
+    if (info !== mine) return;
+    if (done) s.health = null; else s.healthState = "failed";
+  } catch { if (info === mine) s.healthState = "failed"; }
+  if (s.screen.at === "health") { draw(); await sleep(600); if (s.screen.at === "health") void loadHealth(); }
 }
 
 /** Counts key presses for as long as the screen is open. */
@@ -772,12 +811,12 @@ const views: Record<Screen["at"], () => Child[]> = {
     const now = layers[s.layer].bindings, was = base[s.layer]?.bindings ?? now.map(() => "&trans");
     const binding = now[s.key];
     const n = changes().length;
-    const state = { off: "", connecting: "キーボードにつないでいます", on: "選ぶとすぐ試し打ちできます", failed: `試し打ちはできません：${s.liveNote}` }[s.live];
-    const moved = project.layersMoved && s.live !== "failed" ? "層を足したり消したりしたので、試し打ちはFWに反映したあとにできます。" : "";
+    const state = { off: "", connecting: "キーボードにつないでいます", on: "選ぶとすぐ試し打ちできます。キーボードのキーを押しても選べます", failed: `試し打ちはできません：${s.liveNote}` }[s.live];
+    const moved = project.layersMoved && s.live !== "failed" ? "層を変えたので、試し打ちはFWに反映したあとにできます。" : "";
     return [
       top("Keymap", "キー", n > 0 && btn(`反映する（${n}）`, () => go({ at: "review" }), "primary")),
       div("seg", layers.map((l, i) => btn(l.name, () => { s.layer = i; draw(); }, "", { "aria-pressed": i === s.layer }))),
-      btn("層を足す・消す・名前を変える", () => { s.error = ""; go({ at: "layers", pick: null, name: "" }); }),
+      btn("層を足す・消す・並べ替える", () => { s.error = ""; go({ at: "layers", pick: null, name: "" }); }),
       div("case keys", board(compact(allKeys()), "", (i) => capView(now[i], `${now[i] !== was[i] ? "edited" : ""} ${i === s.key ? "on" : ""}`, i, () => { s.key = i; draw(); }), 3)),
       s.live === "failed"
         ? div("card-head", p(state, "notice"), btn("つなぎ直す", () => { s.live = "off"; void startLive(); }, "ghost"))
@@ -799,6 +838,10 @@ const views: Record<Screen["at"], () => Child[]> = {
         back({ at: "layers", pick: null, name: "" }, layers[i].name),
         s.error && p(s.error, "notice bad"),
         div("card", el("h2", null, "名前"), input("名前"), btn("名前を変える", () => { if (edit(() => project!.renameLayer(i, v.name))) show(null); }, "wide primary")),
+        i > 0 && div("card", el("h2", null, "順番"), div("two",
+          btn("上へ（優先を上げる）", () => { if (edit(() => project!.moveLayer(i, 1))) go({ at: "layers", pick: i + 1, name: layers[i].name }); }, "", { disabled: i === layers.length - 1 }),
+          btn("下へ（優先を下げる）", () => { if (edit(() => project!.moveLayer(i, -1))) go({ at: "layers", pick: i - 1, name: layers[i].name }); }, "", { disabled: i === 1 })),
+          p(`今は${layers.length}枚の下から${i + 1}番目です。同時にオンのときは、上の層が勝ちます。番号は、使っているキーやコンボごと自動で直します。`, "note")),
         div("card", el("h2", null, "この層を消す"), p(problem ?? "この層のキーの割り当ても消えます。後ろの層の番号は、使っているキーやコンボごと自動で詰めます。FWに反映するまでは、反映の画面の「変更を全部取り消す」で戻せます。", "note"),
           !problem && btn(`「${layers[i].name}」を消す`, () => { if (edit(() => project!.removeLayer(i))) { s.layer = 0; show(null); } }, "wide")),
       ];
@@ -828,11 +871,11 @@ const views: Record<Screen["at"], () => Child[]> = {
     }
     const combos = s.list === "コンボ";
     return [
-      top(combos ? "Combos" : "Macros", s.list, btn("追加", () => { s.error = ""; go(combos ? { at: "combo", id: null, positions: [], binding: null, timing: { timeout: 50, idle: 150, layers: [] } } : { at: "macro", label: null, name: "", steps: [], pick: null }); }, "primary")),
+      top(combos ? "Combos" : "Macros", s.list, btn("追加", () => { s.error = ""; go(combos ? { at: "combo", id: null, positions: [], binding: null, timing: { timeout: 50, idle: 150, layers: [], slow: false } } : { at: "macro", label: null, name: "", steps: [], pick: null, timing: { wait: 15, tap: 30 }, text: "" }); }, "primary")),
       lists(),
       div("card", div("list", combos
         ? project.combos().map((c) => btn([div("caps names", c.positions.map((i) => el("span", null, keyLabel(i)))), el("span", null, say(c.binding))], () => { s.error = ""; go({ at: "combo", ...c, timing: project!.comboTiming(c.id) }); }, "row"))
-        : project.macros().map((m) => btn([el("span", { className: "names" }, m.label), el("span", null, macroText(m))], () => { s.error = ""; go({ at: "macro", label: m.label, name: m.label, steps: [...m.steps], pick: null }); }, "row")))),
+        : project.macros().map((m) => btn([el("span", { className: "names" }, m.label), el("span", null, macroText(m))], () => { s.error = ""; go({ at: "macro", label: m.label, name: m.label, steps: [...m.steps], pick: null, timing: project!.macroTiming(m.label), text: "" }); }, "row")))),
       p(`${s.list}は、FWに反映すると使えます。`, "note"),
     ];
   },
@@ -849,7 +892,8 @@ const views: Record<Screen["at"], () => Child[]> = {
         msSlider("直前の入力から空ける時間", c.timing.idle, 0, 500, 10, (n) => { c.timing.idle = n; }),
         p("続けて打っていると誤って出るときは、空ける時間を長くします。0なら、いつでも出ます。", "note"),
         p("使う層", "note"),
-        div("seg", btn("すべて", () => { c.timing.layers = []; draw(); }, "", { "aria-pressed": !c.timing.layers.length }), ...layerNames().map((n, i) => btn(n, () => { const l = c.timing.layers; c.timing.layers = l.includes(i) ? l.filter((x) => x !== i) : [...l, i].sort((x, y) => x - y); draw(); }, "", { "aria-pressed": c.timing.layers.includes(i) })))),
+        div("seg", btn("すべて", () => { c.timing.layers = []; draw(); }, "", { "aria-pressed": !c.timing.layers.length }), ...layerNames().map((n, i) => btn(n, () => { const l = c.timing.layers; c.timing.layers = l.includes(i) ? l.filter((x) => x !== i) : [...l, i].sort((x, y) => x - y); draw(); }, "", { "aria-pressed": c.timing.layers.includes(i) }))),
+        div("list", btn([el("span", { className: "names" }, "全部のキーを離すまで押したままにする"), div("switch")], () => { c.timing.slow = !c.timing.slow; draw(); }, "row", { role: "switch", "aria-checked": c.timing.slow }))),
       s.error && p(s.error, "notice bad"),
       btn("決める", () => { if (edit(() => { project!.setCombo(c.id, c.positions, c.binding!); project!.setComboTiming(c.id ?? project!.combos().at(-1)!.id, c.timing); })) go({ at: "combos" }); }, "wide primary", { disabled: !c.binding || c.positions.length < 2 }),
       c.id && btn("このコンボを消す", () => { if (edit(() => project!.removeCombo(c.id!))) go({ at: "combos" }); }),
@@ -913,7 +957,17 @@ const views: Record<Screen["at"], () => Child[]> = {
         div("seg", modes.map(([b, t]) => btn(t, () => put(b), ""))),
         picker(m.pick === null ? null : m.steps[m.pick], put, true)),
       s.error && p(s.error, "notice bad"),
-      btn("決める", () => { if (edit(() => project!.setMacro(m.label, m.steps, m.name))) go({ at: "combos" }); }, "wide primary", { disabled: !m.steps.length }),
+      div("card", el("h2", null, "文字をまとめて足す"),
+        el("input", { className: "field", value: m.text, placeholder: "英数字と記号", autocapitalize: "off", autocomplete: "off", spellcheck: false, "aria-label": "足す文字", oninput: (e: Event) => { m.text = (e.target as HTMLInputElement).value; } }),
+        btn("手順の最後に足す", () => {
+          try { m.steps.push(...typing(m.text)); m.text = ""; m.pick = null; s.error = ""; } catch (e) { s.error = message(e); }
+          draw();
+        }), p("USとして打つ文字です。パスワードは入れないでください。GitHubのファイルに、そのまま残ります。", "note")),
+      div("card", el("h2", null, "速さ"),
+        msSlider("1回押す長さ", m.timing.tap, 0, 200, 5, (n) => { m.timing.tap = n; }),
+        msSlider("手順の間", m.timing.wait, 0, 500, 5, (n) => { m.timing.wait = n; }), p("文字が抜けるときは、長くします。", "note")),
+      s.error && p(s.error, "notice bad"),
+      btn("決める", () => { if (edit(() => project!.setMacroTiming(project!.setMacro(m.label, m.steps, m.name), m.timing))) go({ at: "combos" }); }, "wide primary", { disabled: !m.steps.length }),
       m.label && btn("このマクロを消す", () => { if (edit(() => project!.removeMacro(m.label!))) go({ at: "combos" }); }),
     ];
     function put(b: string) { if (m.pick === null) m.steps.push(b); else m.steps[m.pick] = b; draw(); }
@@ -946,12 +1000,18 @@ const views: Record<Screen["at"], () => Child[]> = {
       project.get("cursorX") !== undefined && div("card", label("DIRECTION"), div("list", ...(["cursorX", "cursorY", "swapXY", "scrollX", "scrollY"] as const).map((k) => toggle(k, TURN_NAMES[k]))),
         p("今と逆に動かしたいところだけ切り替えます。", "note"),
         slider("rotation", "ボールの向きの補正", -45, 45, 1, (n) => `${n}度`),
-        project.get("snap") !== undefined && div("rule", el("span", null, "まっすぐ動かす"), div("seg", SNAPS.map((name, n) => btn(name, () => edit(() => project!.set("snap", n)), "", { "aria-pressed": n === project!.get("snap") }))))),
+        project.get("snap") !== undefined && div("rule", el("span", null, "まっすぐ動かす"), div("seg", SNAPS.map((name, n) => btn(name, () => edit(() => project!.set("snap", n)), "", { "aria-pressed": n === project!.get("snap") })))),
+        !!project.get("snap") && slider("snapPush", "外れるのに要る動き", 10, 500, 10, String),
+        !!project.get("snap") && slider("snapTime", "それを数える時間", 100, 3000, 100, (n) => `${n / 1000}秒`)),
+      project.get("friction") !== undefined && div("card", label("INERTIA"),
+        slider("glide", "慣性の伸び", 970, 998, 1, String), slider("friction", "慣性の止まりやすさ", 0, 100, 1, String),
+        p("伸びを大きく、止まりやすさを小さくすると、長くすべります。", "note")),
       project.get("deadzone") !== undefined && div("card", label("FINE TUNING"),
         slider("deadzone", "動き始めの遊び", 0, 50, 1, String), p("触れただけでカーソルが動くときは大きく、動き出しが重いときは小さくします。", "note"),
         slider("typingGuard", "打った直後にマウス層にしない時間", 0, 1000, 50, (n) => `${n / 1000}秒`),
         slider("stroke", "ジェスチャーに要る長さ", 50, 1000, 10, String)),
       gestures.length > 0 && div("card", label("GESTURES"), div("list", gestures.map((g) => row(names[g.pattern] ?? g.pattern, say(g.binding), () => go({ at: "gesture", pattern: g.pattern }))))),
+      div("card", label("TEST"), el("h2", null, "動きを試す"), tryBall(), p("この枠の中でボールを動かしてください。今キーボードに入っている設定の動きです。", "note")),
       p("ボールの設定は、FWに反映すると効きます。", "note"),
     ];
   },
@@ -976,10 +1036,12 @@ const views: Record<Screen["at"], () => Child[]> = {
       d && div("card", label("DEVICE"), div("list",
         line("FWの版", d.version || "不明"), line("FWを作った日時", Date.parse(d.built) ? new Date(d.built).toLocaleString("ja-JP", { dateStyle: "short", timeStyle: "short" }) : d.built),
         line("起動してから", duration(d.uptimeMs / 1000)), line("前回の起動の理由", d.resets.join("、") || "不明"),
-        line("ZMK", d.zmk), line("Zephyr", d.zephyr), line("ボード", d.board)),
+        line("ZMK", d.zmk), line("Zephyr", d.zephyr), line("ボード", d.board), line("本体の番号", d.id), line("メモリ", d.flashKb ? `フラッシュ${d.flashKb}KB、RAM${d.ramKb}KB` : "不明")),
         d.failed.length > 0 && p(`動いていない部品があります: ${d.failed.join("、")}`, "notice bad")),
+      !!h?.stacks.length && div("card", label("MEMORY"), p("部品ごとの作業用メモリ。90%を超えるものは、止まる原因になります。", "note"), div("list", h.stacks.slice(0, 8).map((k) => line(k.name, `${Math.round((k.used / k.size) * 100)}%（${k.used} / ${k.size}）`)))),
+      !!h?.incidents.right?.length && btn(s.sure ? "本当に消す（右手の記録）" : "右手の異常の記録を消す", () => { if (!s.sure) { s.sure = true; draw(); return; } s.sure = false; void clearLog(); }, "wide"),
       h && btn("報告用の文章をコピー", () => { AeroguApp.copy(report()); s.notice = "コピーしました。"; draw(); s.notice = ""; }, "wide"),
-      p("読むだけで、キーボードの記録や設定は変えません。", "note"),
+      p("設定は変えません。記録は、「消す」を押したときだけ消えます。", "note"),
     ];
   },
   switches() {
@@ -1006,9 +1068,9 @@ const views: Record<Screen["at"], () => Child[]> = {
     return [
       back({ at: "home" }, "スリープ"),
       p("使わない時間が続くと、左右とも電源をほぼ切って電池を節約します。キーを押すと戻りますが、つながるまで数秒かかります。"),
-      div("grid words", [0, 15, 30, 60, 120].map((n) => btn(n ? `${n}分` : "なし", () => edit(() => project!.set("sleep", n)), "", { "aria-pressed": n === now }))),
+      div("grid words", [0, 5, 15, 30, 60, 120, 240].map((n) => btn(n ? `${n}分` : "なし", () => edit(() => project!.set("sleep", n)), "", { "aria-pressed": n === now }))),
       p("休止までの時間", "field-name"),
-      div("grid words", [30, 60, 120, 300].map((n) => btn(n < 60 ? `${n}秒` : `${n / 60}分`, () => edit(() => project!.set("idle", n)), "", { "aria-pressed": n === project!.get("idle") }))),
+      div("grid words", [30, 60, 120, 300, 600].map((n) => btn(n < 60 ? `${n}秒` : `${n / 60}分`, () => edit(() => project!.set("idle", n)), "", { "aria-pressed": n === project!.get("idle") }))),
       p("使わない時間がこれだけ続くと、少し電池を節約する状態になります。押せばすぐ動きます。", "note"),
       p("変えると、左右両方にFWを書き込みます。", "note"),
     ];
@@ -1088,6 +1150,8 @@ const views: Record<Screen["at"], () => Child[]> = {
         list && !host?.active && (i ? host?.paired : host?.connected && info.hosts?.usbFirst === false) && !s.hostsState && btn(i ? "この相手に切り替える" : "USBに切り替える", () => void connection((t) => (i ? selectHost(t, i - 1) : preferUsb(t, true))), "wide"),
         can && p("配列", "field-name"), can && div("seg", layouts.map(([n, name]) => btn(name, () => change((x) => { x.jis[i] = n; }), "", { "aria-pressed": n === h.jis[i] }))),
         can && p("CtrlとCommand", "field-name"), can && div("seg", swaps.map(([n, name]) => btn(name, () => change((x) => { x.command[i] = n; }), "", { "aria-pressed": n === h.command[i] }))),
+        can && layerNames().length > 1 && p("はじめの層", "field-name"),
+        can && layerNames().length > 1 && div("seg", [...(auto || h.first[i] === BY_OS ? [[BY_OS, "OSに合わせる"] as const] : []), ...layerNames().map((name, n) => [n, name] as const)].map(([n, name]) => btn(name, () => change((x) => { x.first[i] = n; }), "", { "aria-pressed": n === h.first[i] }))),
         can && (h.jis[i] === 2 || h.command[i] === 2) && p(host?.os ? `今の相手（${host.os}）では、${outcomeText(i, host.os)}` : "相手のOSがまだ分からない間は、USで、CtrlとCommandはそのままです。", "note"));
     };
     const shown = [1, 2, 3, 4, 5].filter((i) => !list || list[i].paired), free = list ? [1, 2, 3, 4, 5].filter((i) => !list[i].paired) : [];
@@ -1104,6 +1168,8 @@ const views: Record<Screen["at"], () => Child[]> = {
       typeof info.hosts?.usbFirst === "boolean" && div("card", el("h2", null, "両方つながっているとき"), div("seg", ([[true, "USBに入力"], [false, "Bluetoothに入力"]] as const).map(([usb, name]) => btn(name, () => { if (info.hosts?.usbFirst !== usb) void connection((t) => preferUsb(t, usb)); }, "", { "aria-pressed": info.hosts?.usbFirst === usb }))), p("すぐ切り替わります。FWへの反映は要りません。", "note")),
       can && auto && div("card", label("BY SYSTEM"), el("h2", null, "OSごとの配列"), p("「OSに合わせる」を選んだ相手に使います。", "note"),
         ...SYSTEMS.map((name, i) => div("rule", el("span", null, name), div("seg", ["US", "JIS"].map((t, v) => btn(t, () => change((x) => { x.osJis[i] = !!v; }), "", { "aria-pressed": !!v === h.osJis[i] }))))),
+        h.first.includes(BY_OS) && el("h2", null, "OSごとのはじめの層"),
+        ...(h.first.includes(BY_OS) ? SYSTEMS.flatMap((name, i) => [p(name, "field-name"), div("seg", layerNames().map((l, n) => btn(l, () => change((x) => { x.osFirst[i] = n; }), "", { "aria-pressed": n === h.osFirst[i] })))]) : []),
         btn("全部の相手をOSに合わせる", () => change((x) => { x.jis.fill(2); x.command.fill(2); }), "wide"),
         p("OSの判別は外れることがあります。違うときは、その相手だけUSかJISを選んでください。", "note")),
       div("card", label("NEW"), el("h2", null, "新しい機器を登録する"),

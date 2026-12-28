@@ -2,18 +2,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { preferUsb, readConnections, selectHost } from "../src/bootloader";
-import { bounced, openSwitches, readHealth, resetText } from "../src/diagnostics";
+import { bounced, clearIncidents, openSwitches, readHealth, resetText } from "../src/diagnostics";
 import { keyboard } from "./keyboard";
 
 const source = readFileSync("test/boards/aerogu34/aerogu34.keymap", "utf8");
 
 test("device and crash log, the left half through the right one", async () => {
   const h = (await readHealth(keyboard(source).t, 500))!;
-  assert.deepEqual(h.device, { version: "a7e3ff5", zmk: "e5c9b69", zephyr: "", built: "2026-12-19T03:00:00Z", board: "", id: "DE12", uptimeMs: 3_723_000, resets: ["ソフトウェアによる再起動", "見張りタイマー（固まった）"], failed: ["trackball@0"] });
+  assert.deepEqual(h.device, { version: "a7e3ff5", zmk: "e5c9b69", zephyr: "", built: "2026-12-19T03:00:00Z", board: "", id: "DE12", flashKb: 1024, ramKb: 256, uptimeMs: 3_723_000, resets: ["ソフトウェアによる再起動", "見張りタイマー（固まった）"], failed: ["trackball@0"] });
   assert.deepEqual(h.incidents.right!.map((i) => [i.id, i.kind, i.uptimeS, i.detail]), [
     [3, "reset", 2, "電圧の低下"], [2, "fatal", 4000, "input 理由4 pc=0x27abc lr=0x27def"], [1, "freeze", 60, "system"]]);
   assert.deepEqual(h.incidents.left, [], "an empty log is not a missing one");
   assert.equal(resetText(0).length, 0);
+  assert.deepEqual(h.stacks, [{ name: "main", size: 1000, used: 950 }, { name: "idle", size: 320, used: 80 }]);
 });
 
 test("a left half that does not answer is told apart", async () => {
@@ -50,4 +51,11 @@ test("switching to another device, and USB or Bluetooth first", async () => {
   assert.equal(await preferUsb(b.t, false), true);
   assert.equal(b.state.usbFirst, false);
   assert.deepEqual([k, a, b, zero].map((x) => x.unpaired), [[], [], [], []], "never removes a pairing");
+});
+
+test("the crash log is cleared only on its own request", async () => {
+  const k = keyboard(source);
+  assert.equal(await clearIncidents(k.t), true);
+  assert.equal(k.state.cleared, true);
+  assert.deepEqual(k.unpaired, []);
 });

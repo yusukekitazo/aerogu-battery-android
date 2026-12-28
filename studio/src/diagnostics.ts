@@ -1,5 +1,5 @@
-// What the keyboard knows about its own health. Reads only: nothing here changes
-// or deletes anything on the keyboard.
+// What the keyboard knows about its own health. Reads only, but for the log of
+// crashes, which can be cleared when the user asks for it.
 import type { ByteTransport } from "./guard";
 import { modules, type Modules } from "./bootloader";
 import { bytesField, fields, varintField } from "./wire";
@@ -9,9 +9,10 @@ const num = (m: Uint8Array | null | undefined, no: number) => (m ? fields(m).fin
 const text = (m: Uint8Array | null | undefined, no: number) => new TextDecoder().decode(part(m, no));
 const list = (m: Uint8Array | null | undefined, no: number) => (m ? fields(m).filter((f) => f.no === no && f.bytes).map((f) => f.bytes!) : []);
 
-export interface Device { version: string; zmk: string; zephyr: string; built: string; board: string; id: string; uptimeMs: number; resets: string[]; failed: string[] }
+export interface Stack { name: string; used: number; size: number }
+export interface Device { flashKb: number; ramKb: number; version: string; zmk: string; zephyr: string; built: string; board: string; id: string; uptimeMs: number; resets: string[]; failed: string[] }
 export interface Incident { id: number; kind: "freeze" | "fatal" | "reset"; boot: number; uptimeS: number; detail: string }
-export interface Health { device: Device | null; /** Null: that half cannot be asked. */ incidents: { right: Incident[] | null; left: Incident[] | null }; stopped: boolean }
+export interface Health { device: Device | null; /** Null: that half cannot be asked. */ incidents: { right: Incident[] | null; left: Incident[] | null }; stopped: boolean; /** The fullest first. */ stacks: Stack[] }
 
 /** Zephyr's hwinfo.h, by bit. */
 const RESETS = ["リセットボタン", "ソフトウェアによる再起動", "電圧の低下", "電源を入れた", "見張りタイマー（固まった）", "デバッガー", "セキュリティ", "スリープからの復帰", "CPUの停止"];
@@ -60,12 +61,25 @@ export async function readHealth(transport: ByteTransport, timeoutMs = 8000): Pr
   if (!info && !m("cormoran__watchdog")) return null;
   const build = part(info, 1), hardware = part(info, 2);
   const device = info ? {
-    version: text(build, 3), zmk: text(build, 1), zephyr: text(build, 7), built: text(build, 8), board: text(build, 9), id: text(hardware, 1),
+    version: text(build, 3), zmk: text(build, 1), zephyr: text(build, 7), built: text(build, 8), board: text(build, 9), id: text(hardware, 1), flashKb: num(hardware, 3), ramKb: num(hardware, 4),
     uptimeMs: num(part(info, 5), 1), resets: resetText(num(hardware, 2)), failed: list(info, 3).filter((d) => !num(d, 2)).map((d) => text(d, 1)),
   } : null;
   const right = await incidents(m, 0);
   const status = part(await m("cormoran__watchdog")?.(bytesField(1, [])), 2);
-  return { device, incidents: { right, left: right && await incidents(m, 1) }, stopped: !!num(status, 4) };
+  const stacks: Stack[] = [], dev = m("cormoran__devtool");
+  for (let cursor = 0, page = 0; dev && page < 20; page++) {
+    const got = part(await dev(bytesField(17, cursor ? varintField(1, cursor) : [])), 18);
+    stacks.push(...list(got, 1).map((b) => ({ name: text(b, 1), size: num(b, 2), used: num(b, 3) })).filter((k) => k.size));
+    cursor = num(got, 2);
+    if (!cursor) break;
+  }
+  stacks.sort((a, b) => b.used / b.size - a.used / a.size);
+  return { stacks, device, incidents: { right, left: right && await incidents(m, 1) }, stopped: !!num(status, 4) };
+}
+
+/** Clears the crash log of the half the phone talks to. Pairings and settings are elsewhere. */
+export async function clearIncidents(transport: ByteTransport): Promise<boolean> {
+  return !!part(await (await modules(transport, 8000))("cormoran__watchdog")?.(bytesField(3, varintField(2, 1))), 4);
 }
 
 /** Since the keyboard was switched on. `soon`: pressed again within 5, 10, 20 and 50 ms (each only its own range). */

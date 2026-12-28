@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { readHosts } from "../src/bootloader";
 import { projectPaths } from "../src/flow";
-import { outcome, type Hosts } from "../src/hosts";
+import { BY_OS, outcome, type Hosts } from "../src/hosts";
 import { Project } from "../src/model";
 import { keyboard } from "./keyboard";
 
 const K = "config/aerogu34.keymap", W = "config/west.yml", C = "config/aerogu34_right.conf";
 const base = { [K]: readFileSync("test/boards/aerogu34/aerogu34.keymap", "utf8"), [W]: readFileSync("test/boards/aerogu34/west.yml", "utf8"), [C]: "CONFIG_ZMK_OS_DETECTION=y\n" };
 const text = String;
-const set = (command: number[], jis = Array(6).fill(0), osJis = [false, false, false]) => ({ command, jis, osJis }) as Hosts;
+const set = (command: number[], jis = Array(6).fill(0), osJis = [false, false, false], first = Array(6).fill(0), osFirst = [0, 0, 0]) => ({ command, jis, osJis, first, osFirst }) as Hosts;
 
 test("the first setting adds the modules, the next only changes the values, and undoing removes all", () => {
   const p = new Project(base, K), before = p.layers();
@@ -84,4 +84,18 @@ test("the module of 0.11.0 is brought up to date with the next change", () => {
   q.setHosts(set([2, 0, 0, 0, 0, 0], [2, 0, 0, 0, 0, 0], [true, false, false]));
   assert.equal(q.files[W], p.files[W]);
   assert.match(q.files[K], /os-jis = <1 0 0>;/);
+});
+
+test("a layer to start with, per connection or per system", () => {
+  const p = new Project(base, K), zero = Array(6).fill(0);
+  p.setHosts(set(zero, zero, undefined, [0, 3, BY_OS, 0, 0, 0], [0, 4, 0]));
+  assert.match(p.files[K], /first-layer = <0 3 255 0 0 0>;\n    os-first-layer = <0 4 0>;/);
+  assert.deepEqual([p.hosts().first, p.hosts().osFirst], [[0, 3, BY_OS, 0, 0, 0], [0, 4, 0]]);
+  assert.deepEqual(p.changes(text, text).map((c) => `${c.where} ${c.before}→${c.after}`), ["Mac・iPhoneのときのはじめの層 Default→Cursor1", "1番、はじめの層 Default→Num1", "2番、はじめの層 Default→OSに合わせる"]);
+  assert.match(p.layerProblem(4)!, /層に|はじめの層/);
+  p.moveLayer(3, 1);
+  assert.deepEqual([p.hosts().first, p.hosts().osFirst], [[0, 4, BY_OS, 0, 0, 0], [0, 3, 0]], "numbers follow the layer, 255 stays");
+  p.moveLayer(4, -1);
+  p.setHosts(set(zero));
+  assert.deepEqual(p.dirty, []);
 });

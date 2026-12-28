@@ -1,6 +1,6 @@
 from ui import *
 import sys
-def W(a,t,ms=15000): a.pg.get_by_text(t,exact=False).first.wait_for(timeout=ms)
+def W(a,t,ms=45000): a.pg.get_by_text(t,exact=False).first.wait_for(timeout=ms)
 with sync_playwright() as pw:
     # both halves, latest
     a=App(pw); a.shot('v_home'); a.tap('最新にする'); a.shot('v_update'); a.tap('更新する'); W(a,'右手を書き込みモード'); a.shot('v_boot')

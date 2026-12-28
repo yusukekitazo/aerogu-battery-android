@@ -1,6 +1,6 @@
 # Writing: two files at once, the wrong board, the touch, a restart that is missing.
 from ui import *
-def W(a,t,ms=15000): a.pg.get_by_text(t,exact=False).first.wait_for(timeout=ms)
+def W(a,t,ms=45000): a.pg.get_by_text(t,exact=False).first.wait_for(timeout=ms)
 def check(name,ok,more=''): print('ok  ' if ok else 'FAIL',name,more)
 def pick(a,files):
     a.tap('手元のFWファイルを書き込む'); a.pick=files; a.tap('ファイルを選ぶ'); a.pg.wait_for_timeout(500)

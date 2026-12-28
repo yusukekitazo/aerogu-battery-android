@@ -1,7 +1,7 @@
 // Everything the app can change, expressed as edits of the keyboard's own
 // source files. A Project holds the files as GitHub has them and as edited.
 import { appendNode, blank, dropProp, find, indentAt, parse, prop, removeNode, setProp, splice, value, walk, type Node } from "./dts";
-import { HOSTS, SYSTEMS, hostName, hostsProblem, readHosts, writeHosts, type Hosts } from "./hosts";
+import { BY_OS, HOSTS, SYSTEMS, hostName, hostsProblem, readHosts, writeHosts, type Hosts } from "./hosts";
 import { applyEdits, evaluate, parseBindings, parseKeymap, sourceDefines } from "./keymap";
 
 export interface Files { [path: string]: string }
@@ -14,7 +14,10 @@ export interface TapDance { label: string; steps: string[]; term: number }
 export const FLAVORS = ["hold-preferred", "balanced", "tap-preferred", "tap-unless-interrupted"] as const;
 export interface HoldTiming { term: number; quick: number; idle: number; flavor: string }
 export interface HoldTap extends HoldTiming { label: string; bindings: string[] }
-export interface ComboTiming { timeout: number; idle: number; layers: number[] }
+/** `slow`: stays pressed until the last of its keys is up. */
+export interface ComboTiming { timeout: number; idle: number; layers: number[]; slow: boolean }
+/** Milliseconds between the steps of a macro, and that a key is held down. */
+export interface MacroTiming { wait: number; tap: number }
 /** ZMK's own: dts/behaviors/mod_tap.dtsi and layer_tap.dtsi. */
 const BUILT_IN: HoldTap[] = [
   { label: "mt", bindings: ["&kp", "&kp"], term: 200, quick: 0, idle: 0, flavor: "hold-preferred" },
@@ -30,17 +33,22 @@ export type Setting =
   | "rotation"
   /** 0: free, 1: sideways only, 2: up and down only, until pushed hard the other way. */
   | "snap"
+  | "snapPush" | "snapTime" | "friction" | "glide"
   | "deadzone" | "stroke" | "typingGuard";
 type Turn = "cursorX" | "cursorY" | "swapXY" | "scrollX" | "scrollY";
 const TURNS: Record<Turn, { flag: string; scroll: boolean }> = {
   cursorX: { flag: "INPUT_TRANSFORM_X_INVERT", scroll: false }, cursorY: { flag: "INPUT_TRANSFORM_Y_INVERT", scroll: false }, swapXY: { flag: "INPUT_TRANSFORM_XY_SWAP", scroll: false },
   scrollX: { flag: "INPUT_TRANSFORM_X_INVERT", scroll: true }, scrollY: { flag: "INPUT_TRANSFORM_Y_INVERT", scroll: true },
 };
-type Tuned = "rotation" | "snap" | "deadzone" | "stroke" | "typingGuard";
+type Tuned = "rotation" | "snap" | "snapPush" | "snapTime" | "friction" | "glide" | "deadzone" | "stroke" | "typingGuard";
 /** One number in one devicetree node. `before` is the module's own default. */
 const TUNED: Record<Tuned, { name?: string; kind?: string; prop: string; before: number }> = {
   rotation: { name: "&mouse_runtime_input_processor", prop: "rotation-degrees", before: 0 },
   snap: { name: "&mouse_runtime_input_processor", prop: "axis-snap-mode", before: 0 },
+  snapPush: { name: "&mouse_runtime_input_processor", prop: "axis-snap-threshold", before: 100 },
+  snapTime: { name: "&mouse_runtime_input_processor", prop: "axis-snap-timeout-ms", before: 1000 },
+  friction: { kind: "zmk,input-processor-scroll-inertia", prop: "friction", before: 35 },
+  glide: { kind: "zmk,input-processor-scroll-inertia", prop: "decay-fast", before: 990 },
   deadzone: { kind: "zmk,input-processor-deadzone", prop: "threshold", before: 10 },
   stroke: { name: "&zip_mouse_gesture", prop: "stroke-size", before: 1000 },
   typingGuard: { name: "&zip_temp_layer", prop: "require-prior-idle-ms", before: 0 },
@@ -87,16 +95,21 @@ export class Project {
 
   /** On top of the others, so that no number changes. Every key falls through. */
   addLayer(name: string): number {
-    const layers = parseKeymap(this.keymap), text = blank(this.keymap), shown = this.layerName(name);
+    const layers = parseKeymap(this.keymap), shown = this.layerName(name);
     if (layers.length >= 32) throw new Error("層は32までです");
     if (layers.some((l) => l.name === shown)) throw new Error("同じ名前の層があります");
+    this.appendLayer(this.freeName("app_layer"), shown);
+    return layers.length;
+  }
+
+  private appendLayer(id: string, shown: string) {
+    const layers = parseKeymap(this.keymap), text = blank(this.keymap);
     const like = this.layerNode(layers[0].id), p = prop(like, "bindings")!;
     let keys = text.slice(p.valueStart, p.valueEnd).replace(/^<\s*|\s*>$/g, "");
     const from = text.indexOf(keys, p.valueStart);
     for (const b of [...layers[0].bindings].reverse()) keys = splice(keys, b.start - from, b.end - from, "&trans".padEnd(b.end - b.start));
-    const lines = [`${this.freeName("app_layer")} {`, `    display-name = "${shown}";`, "    bindings = <", ...keys.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => `        ${l}`), "    >;", "};"];
+    const lines = [`${id} {`, `    display-name = "${shown}";`, "    bindings = <", ...keys.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => `        ${l}`), "    >;", "};"];
     this.keymap = appendNode(this.keymap, find(this.keymap, "zmk,keymap")[0], ["", ...lines]);
-    return layers.length;
   }
 
   renameLayer(index: number, name: string) {
@@ -110,7 +123,7 @@ export class Project {
    * Every place that holds the number of a layer. `list`: one of several numbers,
    * the others may stay without it.
    */
-  private layerRefs(): { path: string; start: number; end: number; text: string; owner: string; what: "key" | "combo" | "ball" | "other"; list: boolean }[] {
+  private layerRefs(): { path: string; start: number; end: number; text: string; owner: string; what: "key" | "combo" | "ball" | "host" | "other"; list: boolean }[] {
     const takes = new Set(["mo", "to", "tog", "sl", "lt"]);
     // A hold-tap of one's own hands its first number to the first behavior.
     const second = new Set<string>();
@@ -132,11 +145,13 @@ export class Project {
           }
         } else if (/^(layers|if-layers|then-layer|layer|temp-layer)$/.test(p.name)) {
           for (const m of body.matchAll(/[^\s<>,]+/g)) found.push({ at: p.valueStart + m.index!, text: m[0], list: p.name === "layers" });
+        } else if (n.name === "&aerogu_host" && /^(os-)?first-layer$/.test(p.name)) {
+          for (const m of body.matchAll(/\d+/g)) if (Number(m[0]) && Number(m[0]) !== BY_OS) found.push({ at: p.valueStart + m.index!, text: m[0], list: false });
         } else if (p.name === "input-processors") {
           for (const m of body.matchAll(/&zip_temp_layer\s+(\w+)/g)) found.push({ at: p.valueStart + m.index! + m[0].length - m[1].length, text: m[1], list: false });
         } else if (p.name === "active-layers" && !/^<\s*0\s*>$/.test(body)) found.push({ at: p.valueStart, text: body, list: false });
         const combo = path === this.keymapPath && !!this.comboNode()?.children.some((c) => c.start === n.start);
-        return found.map((f) => ({ path, start: f.at, end: f.at + f.text.length, text: f.text, owner: n.name, what: layer ? "key" as const : combo ? "combo" as const : p.name === "input-processors" || n.props.some((x) => x.name === "input-processors") || p.name === "layer" ? "ball" as const : "other" as const, list: f.list }));
+        return found.map((f) => ({ path, start: f.at, end: f.at + f.text.length, text: f.text, owner: n.name, what: layer ? "key" as const : combo ? "combo" as const : n.name === "&aerogu_host" ? "host" as const : p.name === "input-processors" || n.props.some((x) => x.name === "input-processors") || p.name === "layer" ? "ball" as const : "other" as const, list: f.list }));
       }));
     });
   }
@@ -153,6 +168,7 @@ export class Project {
     const name = (o: string) => layers.find((l) => l.id === o)?.name ?? o;
     const keys = [...new Set(mine.filter((r) => r.what === "key").map((r) => name(r.owner)))];
     if (keys.length) return `「${keys.join("」「")}」の層に、この層へ移るキーがあります。先にそのキーを変えてください`;
+    if (mine.some((r) => r.what === "host")) return "「ペアリングと配列」で、はじめの層に使っています。先にそちらを変えてください";
     if (mine.some((r) => r.what === "combo" && !r.list)) return "この層へ移るコンボがあります。先にコンボを変えてください";
     if (mine.some((r) => r.list && refs.filter((x) => x.path === r.path && x.owner === r.owner && x.list).length < 2)) return "この層だけで使うコンボがあります。先にコンボを変えてください";
     const rest = mine.filter((r) => !r.list && r.what !== "key" && r.what !== "combo");
@@ -183,13 +199,38 @@ export class Project {
     }
   }
 
-  /** What GitHub has, but with the numbers of today: for comparing. */
+  /** One up (1) or down (-1). The lowest stays the lowest. */
+  moveLayer(index: number, by: 1 | -1) {
+    if (Math.min(index, index + by) < 1 || Math.max(index, index + by) >= this.layerIds().length) throw new Error("これ以上は動かせません");
+    if (this.layerRefs().some((r) => !/^\d+$/.test(r.text))) throw new Error("このキーボードは層を番号ではなく名前で書いているので、アプリでは並べ替えられません");
+    this.swapLayers(Math.min(index, index + by));
+  }
+
+  /** Swaps a layer with the next one, and their numbers everywhere. */
+  private swapLayers(low: number) {
+    this.renumber((n) => (n === low ? low + 1 : n === low + 1 ? low : n));
+    const ids = this.layerIds(), a = this.layerNode(ids[low]), b = this.layerNode(ids[low + 1]), t = this.keymap;
+    this.keymap = t.slice(0, a.start) + t.slice(b.start, b.end) + t.slice(a.end, b.start) + t.slice(a.start, a.end) + t.slice(b.end);
+  }
+
+  private renumber(to: (n: number) => number) {
+    for (const r of this.layerRefs().filter((x) => /^\d+$/.test(x.text)).sort((a, b) => b.start - a.start)) {
+      const n = to(Number(r.text));
+      if (n !== Number(r.text)) this.files[r.path] = splice(this.files[r.path], r.start, r.end, String(n));
+    }
+  }
+
+  /** What GitHub has, but with today's layers in today's order: for comparing. */
   baseline(): Project {
     const old = this.original, now = this.layerIds();
+    if (now.join() === old.layerIds().join()) return old;
     for (let i = old.layerIds().length - 1; i > 0; i--) if (!now.includes(old.layerIds()[i])) old.dropLayer(i);
+    const names = this.layers();
+    now.forEach((id, i) => { if (!old.layerIds().includes(id)) old.appendLayer(id, names[i].name); });
+    for (let i = 0; i < now.length; i++) for (let k = old.layerIds().indexOf(now[i]); k > i; k--) old.swapLayers(k - 1);
     return old;
   }
-  /** Layers were added or removed since GitHub's version. */
+  /** Layers were added, removed or moved since GitHub's version. */
   get layersMoved(): boolean { return this.layerIds().join() !== this.original.layerIds().join(); }
 
   setKey(layer: number, position: number, binding: string) {
@@ -202,6 +243,16 @@ export class Project {
   private check(binding: string) {
     const parsed = parseBindings(binding, 0, binding.length);
     if (parsed.length !== 1 || !/^&\w+( [\w()]+)*$/.test(binding)) throw new Error(`「${binding}」は使えません`);
+    this.include(this.keymapPath, binding);
+  }
+
+  /** The names in some bindings come from a header the file may not have yet. */
+  private include(path: string, binding: string) {
+    const [want, header] = /^&out /.test(binding) ? [/zmk\/outputs\.h/, "outputs.h"] : /^&bt /.test(binding) ? [/zmk\/bt\.h/, "bt.h"] : /^&(mkp|mmv|msc) /.test(binding) ? [/zmk\/(pointing|mouse)\.h/, "pointing.h"] : [];
+    const text = this.files[path];
+    if (!want || want.test(text)) return;
+    const last = [...text.matchAll(/^#include .*(?:\r?\n|$)/gm)].at(-1), at = last ? last.index! + last[0].length : 0;
+    this.files[path] = splice(text, at, at, `#include <dt-bindings/zmk/${header}>\n`);
   }
 
   /** Physical layout from the shield, or plain rows when there is none. */
@@ -288,6 +339,7 @@ export class Project {
   setMacro(label: string | null, steps: string[], name = ""): string {
     if (!steps.length) throw new Error("手順がありません");
     steps.forEach((s) => this.check(s));
+    this.makeRoom(steps);
     const text = (indent: string) => "\n" + steps.map((s) => `${indent}<${s}>`).join(",\n");
     if (label !== null) {
       const node = find(this.keymap, "zmk,behavior-macro").find((n) => n.label === label)!;
@@ -302,6 +354,28 @@ export class Project {
     if (parent) this.keymap = appendNode(this.keymap, parent, ["", ...lines].slice(parent.children.length ? 0 : 1));
     else this.newSection("macros", lines);
     return id;
+  }
+
+  macroTiming(label: string): MacroTiming {
+    const n = find(this.keymap, "zmk,behavior-macro").find((x) => x.label === label)!;
+    return { wait: this.number(this.keymap, n, "wait-ms") ?? 15, tap: this.number(this.keymap, n, "tap-ms") ?? 30 };
+  }
+
+  setMacroTiming(label: string, t: MacroTiming) {
+    if (![t.wait, t.tap].every((n) => Number.isInteger(n) && n >= 0 && n <= 2000)) throw new Error("時間が正しくありません");
+    const now = this.macroTiming(label), node = () => find(this.keymap, "zmk,behavior-macro").find((x) => x.label === label)!;
+    if (t.wait !== now.wait) this.keymap = setProp(this.keymap, node(), "wait-ms", `<${t.wait}>`);
+    if (t.tap !== now.tap) this.keymap = setProp(this.keymap, node(), "tap-ms", `<${t.tap}>`);
+  }
+
+  /** The keyboard queues every press and release of a macro at once and drops what does not fit. */
+  private makeRoom(steps: string[]) {
+    const need = steps.filter((x) => !x.startsWith("&macro_")).length * 2 + 8;
+    if (need > 512) throw new Error("手順が多すぎます。250までにしてください");
+    const path = this.paths(/\.conf$/).pop();
+    if (!path) { if (need > 64) throw new Error("このキーボードでは、手順は28までです"); return; }
+    const now = Number(/^\s*CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE=(\d+)/m.exec(this.files[path])?.[1] ?? 64);
+    if (need > now) this.files[path] = setConf(this.files[path], { CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE: String(Math.ceil(need / 64) * 64) });
   }
 
   /** Where a behavior is used, so that nothing in use is ever deleted. */
@@ -402,7 +476,7 @@ export class Project {
   comboTiming(id: string): ComboTiming {
     const n = this.comboNode()!.children.find((c) => c.name === id)!;
     const layers = value(this.keymap, n, "layers")?.replace(/[<>]/g, " ").trim().split(/\s+/).filter(Boolean).map((t) => evaluate(t, sourceDefines(this.keymap)) ?? -1);
-    return { timeout: this.number(this.keymap, n, "timeout-ms") ?? 50, idle: Math.max(0, this.number(this.keymap, n, "require-prior-idle-ms") ?? 0), layers: (layers ?? []).filter((l) => l >= 0) };
+    return { timeout: this.number(this.keymap, n, "timeout-ms") ?? 50, idle: Math.max(0, this.number(this.keymap, n, "require-prior-idle-ms") ?? 0), layers: (layers ?? []).filter((l) => l >= 0), slow: !!prop(n, "slow-release") };
   }
 
   /** No layers: works on all of them. */
@@ -412,6 +486,10 @@ export class Project {
     const now = this.comboTiming(id);
     if (t.timeout !== now.timeout) this.keymap = setProp(this.keymap, node(), "timeout-ms", `<${t.timeout}>`);
     if (t.idle !== now.idle) this.keymap = setProp(this.keymap, node(), "require-prior-idle-ms", `<${t.idle}>`);
+    if (t.slow !== now.slow) {
+      const n = node(), last = n.props[n.props.length - 1];
+      this.keymap = t.slow ? splice(this.keymap, last.end, last.end, `\n${indentAt(this.keymap, last.start)}slow-release;`) : dropProp(this.keymap, n, "slow-release");
+    }
     if (t.layers.join() === now.layers.join()) return;
     if (t.layers.length) this.keymap = setProp(this.keymap, node(), "layers", `<${t.layers.join(" ")}>`);
     else this.keymap = dropProp(this.keymap, node(), "layers");
@@ -436,6 +514,7 @@ export class Project {
 
   setGesture(pattern: string, binding: string) {
     this.check(binding);
+    this.include(this.gestureNodes().find((g) => g.pattern === pattern)!.path, binding);
     const { path, node } = this.gestureNodes().find((g) => g.pattern === pattern)!;
     this.files[path] = setProp(this.files[path], node, "bindings", `<${binding}>`);
   }
@@ -549,7 +628,7 @@ export class Project {
         const spot = this.turns(TURNS[key].scroll)[0];
         return spot && Number(spot.flags.includes(TURNS[key].flag));
       }
-      case "rotation": case "snap": case "deadzone": case "stroke": case "typingGuard": {
+      case "rotation": case "snap": case "snapPush": case "snapTime": case "friction": case "glide": case "deadzone": case "stroke": case "typingGuard": {
         const at = this.tuned(key);
         if (!at) return undefined;
         const n = (at.node && this.number(this.files[at.path], at.node, TUNED[key].prop)) ?? TUNED[key].before;
@@ -606,7 +685,13 @@ export class Project {
       // Devicetree has no plain negative numbers: 350 degrees are the same turn as -10.
       case "rotation": return this.setTuned(key, (n + 360) % 360);
       case "snap": if (n > 2) throw new Error("値が正しくありません"); return this.setTuned(key, n);
-      case "deadzone": case "stroke": case "typingGuard": return this.setTuned(key, n);
+      // One curve for fast, middle and slow, as the module's own defaults.
+      case "glide":
+        if (n < 900 || n > 999) throw new Error("値が正しくありません");
+        this.setTuned(key, n);
+        for (const name of ["decay-slow", "decay-tail"]) { const at = this.tuned(key)!; this.files[at.path] = setProp(this.files[at.path], at.node!, name, `<${n}>`); }
+        return;
+      case "snapPush": case "snapTime": case "friction": case "deadzone": case "stroke": case "typingGuard": return this.setTuned(key, n);
       case "idle":
         if (n < 5) throw new Error("値が正しくありません");
         for (const path of this.paths(/\.conf$/)) {
@@ -636,8 +721,9 @@ export class Project {
       if (!known.includes(ids[i])) list.push({ where: "層を追加", before: "なし", after: l.name });
       else if (before[i].name !== l.name) list.push({ where: "層の名前", before: before[i].name, after: l.name });
     });
+    const order = [...known.filter((x) => ids.includes(x)), ...ids.filter((x) => !known.includes(x))], nameOf = (x: string) => this.layers()[ids.indexOf(x)].name;
+    if (order.join() !== ids.join()) list.push({ where: "層の順番", before: order.map(nameOf).join("、"), after: ids.map(nameOf).join("、") });
     this.layers().forEach((l, i) => l.bindings.forEach((b, p) => {
-      if (!before[i]) { if (b !== "&trans") list.push({ where: `${l.name}、${place(p)}`, before: label("&trans"), after: label(b) }); return; }
       if (b !== before[i].bindings[p]) list.push({ where: `${l.name}、${place(p)}`, before: label(before[i].bindings[p]), after: label(b) });
     }));
     const compare = <T>(kind: string, a: T[], b: T[], id: (t: T) => string, show: (t: T) => string) => {
@@ -656,9 +742,14 @@ export class Project {
     const layerNames = this.layers().map((l) => l.name);
     for (const c of this.combos()) {
       if (!old.combos().some((o) => o.id === c.id)) continue;
-      const show = (t: ComboTiming) => `${t.timeout / 1000}秒以内、直前の入力から${t.idle / 1000}秒、${t.layers.length ? t.layers.map((l) => layerNames[l] ?? l).join("・") : "すべての層"}`;
+      const show = (t: ComboTiming) => `${t.timeout / 1000}秒以内、直前の入力から${t.idle / 1000}秒、${t.layers.length ? t.layers.map((l) => layerNames[l] ?? l).join("・") : "すべての層"}${t.slow ? "、最後のキーを離すまで" : ""}`;
       const a = show(old.comboTiming(c.id)), b = show(this.comboTiming(c.id));
       if (a !== b) list.push({ where: `コンボ（${c.positions.map(key).join(" + ")}）の効き方`, before: a, after: b });
+    }
+    for (const m of this.macros()) {
+      if (!old.macros().some((o) => o.label === m.label)) continue;
+      const show = (t: MacroTiming) => `押す長さ${t.tap / 1000}秒、間${t.wait / 1000}秒`, a = show(old.macroTiming(m.label)), b = show(this.macroTiming(m.label));
+      if (a !== b) list.push({ where: `マクロ（${m.label}）の速さ`, before: a, after: b });
     }
     const directions: Record<string, string> = { GESTURE_UP: "上", GESTURE_DOWN: "下", GESTURE_LEFT: "左", GESTURE_RIGHT: "右" };
     compare("ジェスチャー", old.gestures(), this.gestures(), (g) => g.pattern, (g) => `${directions[g.pattern] ?? g.pattern}で${label(g.binding)}`);
@@ -669,15 +760,19 @@ export class Project {
       ["idle", "休止までの時間", (n) => `${n}秒`],
       ...(["cursorX", "cursorY", "swapXY", "scrollX", "scrollY"] as const).map((k): [Setting, string, (n: number) => string] => [k, TURN_NAMES[k], (n) => (n ? "オン" : "オフ")]),
       ["rotation", "ボールの向きの補正", (n) => `${n}度`], ["snap", "まっすぐ動かす", (n) => SNAPS[n] ?? String(n)],
+      ["snapPush", "横や縦から外れるのに要る動き", String], ["snapTime", "外れるまでを数える時間", (n) => `${n / 1000}秒`], ["friction", "慣性の止まりやすさ", String], ["glide", "慣性の伸び", String],
       ["deadzone", "動き始めの遊び", String], ["stroke", "ジェスチャーに要る長さ", String], ["typingGuard", "打った直後にマウス層にしない時間", (n) => `${n / 1000}秒`],
     ];
     for (const [key, name, show] of names) if (this.isChanged(key)) list.push({ where: name, before: show(old.get(key)!), after: show(this.get(key)!) });
     const a = old.hosts(), b = this.hosts();
     const swap = (n: number) => ["そのまま", "入れ替え", "Macなら入れ替え"][n];
     const kind = ["US", "JIS", "OSに合わせる"];
+    const first = (n: number) => (n === BY_OS ? "OSに合わせる" : this.layers()[n]?.name ?? String(n));
+    SYSTEMS.forEach((name, i) => { if (a.osFirst[i] !== b.osFirst[i]) list.push({ where: `${name}のときのはじめの層`, before: first(a.osFirst[i]), after: first(b.osFirst[i]) }); });
     for (let i = 0; i < HOSTS; i++) {
       if (a.command[i] !== b.command[i]) list.push({ where: `${hostName(i)}、CtrlとCommand`, before: swap(a.command[i]), after: swap(b.command[i]) });
       if (a.jis[i] !== b.jis[i]) list.push({ where: `${hostName(i)}、配列`, before: kind[a.jis[i]], after: kind[b.jis[i]] });
+      if (a.first[i] !== b.first[i]) list.push({ where: `${hostName(i)}、はじめの層`, before: first(a.first[i]), after: first(b.first[i]) });
     }
     SYSTEMS.forEach((name, i) => { if (a.osJis[i] !== b.osJis[i]) list.push({ where: `${name}のときの配列`, before: kind[Number(a.osJis[i])], after: kind[Number(b.osJis[i])] }); });
     return list;

@@ -1,3 +1,4 @@
+import { typing } from "../src/picker";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
@@ -154,7 +155,7 @@ for (const name of ["aerogu34", "aerogu38", "aerogu_cs", "mona2"]) test(`${name}
   assert.throws(() => p.setHoldTap("mt", { term: 1.5, quick: 0, idle: 0, flavor: "balanced" }));
 
   for (const c of p.combos()) {
-    const was = p.comboTiming(c.id), t = { timeout: 70, idle: 40, layers: [0, 1] };
+    const was = p.comboTiming(c.id), t = { timeout: 70, idle: 40, layers: [0, 1], slow: true };
     p.setComboTiming(c.id, t);
     assert.deepEqual(p.comboTiming(c.id), t);
     p.setComboTiming(c.id, was);
@@ -171,13 +172,13 @@ test("aerogu34: what is there is read, and every change is told", () => {
   assert.deepEqual(p.holdTaps().map((h) => [h.label, h.term, h.quick, h.idle, h.flavor]), [["mt", 200, 0, 0, "hold-preferred"], ["lt", 200, 0, 0, "tap-preferred"], ["gesture_l", 200, 150, 150, "tap-preferred"]]);
   p.setTapDance("td_q_esc", ["&kp Q", "&kp TAB"], 200);
   p.setHoldTap("lt", { term: 170, quick: 0, idle: 0, flavor: "balanced" });
-  p.setComboTiming("scroll", { timeout: 80, idle: 150, layers: [0] });
+  p.setComboTiming("scroll", { timeout: 80, idle: 150, layers: [0], slow: false });
   assert.deepEqual(p.changes(String, (b) => b).map((c) => c.where), ["ダブルタップ", "長押しの判定", "コンボ（16 + 17）の効き方"]);
   assert.equal(p.needsBothHalves, false);
 });
 
 for (const name of ["aerogu34", "aerogu38", "aerogu_cs", "mona2"]) test(`${name}: the ball's direction and fine tuning`, () => {
-  const keys = ["cursorX", "cursorY", "swapXY", "scrollX", "scrollY", "rotation", "snap", "deadzone", "stroke", "typingGuard", "idle"] as const;
+  const keys = ["cursorX", "cursorY", "swapXY", "scrollX", "scrollY", "rotation", "snap", "deadzone", "stroke", "typingGuard", "idle", "friction", "glide", "snapPush", "snapTime"] as const;
   const p = load(name);
   let n = 0;
   for (const k of keys) {
@@ -186,7 +187,7 @@ for (const name of ["aerogu34", "aerogu38", "aerogu_cs", "mona2"]) test(`${name}
     n++;
     const others = () => keys.filter((x) => x !== k).map((x) => p.get(x));
     const before = others();
-    for (const v of k === "rotation" ? [-10, 30] : k === "idle" ? [120] : k === "snap" ? [1, 2] : /X|Y/.test(k) ? [1 - was] : [40]) {
+    for (const v of k === "rotation" ? [-10, 30] : k === "idle" ? [120] : k === "glide" ? [980] : k === "snap" ? [1, 2] : /X|Y/.test(k) ? [1 - was] : [40]) {
       p.set(k, v);
       assert.equal(p.get(k), v, k);
       assert.deepEqual(others(), before, `${k} changes nothing else`);
@@ -257,4 +258,64 @@ test("aerogu34: the ball and the combos follow when a layer below them goes", ()
   assert.match(o, /&zip_temp_layer 1 1000/);
   assert.equal(p.needsBothHalves, false);
   assert.deepEqual(p.changes(String, (b) => b).map((c) => c.where), ["層を削除", "Default、30", "コンボ（27 + 28）の効き方"]);
+});
+
+for (const name of ["aerogu34", "aerogu38", "aerogu_cs"]) test(`${name}: layers change places`, () => {
+  const p = load(name), was = meaning(p), names = p.layers().map((l) => l.name), files = { ...p.files };
+  assert.throws(() => p.moveLayer(0, 1));
+  assert.throws(() => p.moveLayer(1, -1));
+  assert.throws(() => p.moveLayer(names.length - 1, 1));
+  for (let i = 1; i < names.length - 1; i++) {
+    p.moveLayer(i, 1);
+    assert.deepEqual(meaning(p), was, "every key still leads to the same layer");
+    assert.deepEqual(p.changes(String, (b) => b).map((c) => c.where), ["層の順番"]);
+    assert.equal(p.layersMoved, true);
+    p.moveLayer(i + 1, -1);
+    assert.deepEqual(p.files, files, "and back to the same text");
+  }
+  // Added below another one, with a key of its own, and something removed elsewhere.
+  const at = p.addLayer("絵");
+  p.moveLayer(at, -1);
+  p.setKey(at - 1, 3, "&kp A");
+  assert.deepEqual(p.changes(String, (b) => b).map((c) => c.where), ["層を追加", "層の順番", "絵、3"]);
+  assert.deepEqual(Object.fromEntries(Object.entries(meaning(p)).filter(([n]) => n !== "絵")), was);
+});
+
+test("aerogu34: moving Mouse and Scroll takes the ball along", () => {
+  const p = load("aerogu34");
+  p.moveLayer(5, 1);
+  p.moveLayer(1, 1);
+  const o = p.files["aerogu34_right.overlay"];
+  assert.match(o, /layer = <6>;/);
+  assert.match(o, /layers = <6>;/);
+  assert.match(o, /&zip_temp_layer 2 1000/);
+});
+
+test("macros: text, speed, and room for long ones", () => {
+  assert.deepEqual(typing("aB 1!"), ["&kp A", "&kp LS(B)", "&kp SPACE", "&kp NUMBER_1", "&kp EXCLAMATION"]);
+  assert.throws(() => typing("あ"));
+  const all = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join("");
+  assert.equal(typing(all).length, 95);
+  const p = load("aerogu34"), conf = "aerogu34_right.conf";
+  const id = p.setMacro(null, typing("hello"));
+  assert.ok(!p.dirty.includes(conf));
+  p.setMacroTiming(id, { wait: 40, tap: 20 });
+  assert.deepEqual(p.macroTiming(id), { wait: 40, tap: 20 });
+  assert.deepEqual(p.macros().find((m) => m.label === id)!.steps, typing("hello"));
+  p.setMacro(id, typing(all));
+  assert.match(p.files[conf], /^CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE=256$/m);
+  assert.deepEqual(p.dirty.sort(), ["aerogu34.keymap", conf]);
+  assert.throws(() => p.setMacro(id, Array(300).fill("&kp A")));
+});
+
+test("a binding brings the header its names come from", () => {
+  const p = load("aerogu34"), before = p.layers();
+  assert.ok(!p.files["aerogu34.keymap"].includes("outputs.h"));
+  p.setKey(0, 0, "&out OUT_USB");
+  assert.equal(p.files["aerogu34.keymap"].match(/#include <dt-bindings\/zmk\/outputs\.h>\n/g)!.length, 1);
+  p.setKey(0, 1, "&out OUT_BLE");
+  assert.equal(p.files["aerogu34.keymap"].match(/outputs\.h/g)!.length, 1);
+  assert.deepEqual(p.layers()[0].bindings.slice(2), before[0].bindings.slice(2));
+  p.setGesture("GESTURE_UP", "&out OUT_TOG");
+  assert.match(p.files["aerogu34_right.overlay"], /outputs\.h/);
 });

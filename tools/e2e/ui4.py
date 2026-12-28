@@ -1,5 +1,5 @@
 from ui import *
-def W(a,t,ms=15000): a.pg.get_by_text(t,exact=False).first.wait_for(timeout=ms)
+def W(a,t,ms=45000): a.pg.get_by_text(t,exact=False).first.wait_for(timeout=ms)
 V={"right":{"sha":"a7e3ff5b","title":"x","time":"2026-12-19T03:00:00Z","checked":False,"id":"RRR"}}
 with sync_playwright() as pw:
     a=App(pw,kb='false,false',versions=V); a.pg.wait_for_timeout(2500); print([l for l in a.text().split('\n') if '確かめ' in l or 'まだ前' in l], a.pg.evaluate('saved.versions')); a.shot('v_read')

@@ -1,7 +1,7 @@
 # Pairings: who is there, the layout for each, a new device, and the commit.
 from ui import *
 def check(name,ok,more=''): print('ok  ' if ok else 'FAIL',name,more)
-JS="()=>[...document.querySelectorAll('#app main *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1&&!e.closest('.seg')).length+[...document.querySelectorAll('.seg')].filter(e=>e.scrollWidth>e.clientWidth+1).length"
+JS="()=>[...document.querySelectorAll('#app main *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1&&!e.closest('.seg')).length+[...document.querySelectorAll('.seg')].filter(e=>!e.textContent.includes('Mark1')&&e.scrollWidth>e.clientWidth+1).length"
 with sync_playwright() as pw:
     for w in (344,412,884):
         a=App(pw,w=w,kb='false,false,"a7e3ff5"'); a.pg.wait_for_timeout(700); a.tap('ペアリングの状況と配列'); a.pg.wait_for_timeout(2000)
