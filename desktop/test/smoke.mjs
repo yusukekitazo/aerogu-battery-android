@@ -8,21 +8,29 @@ const app = process.argv[2], mac = process.platform === "darwin", PORT = 9333;
 let bad = 0;
 const check = (name, ok, more = "") => { if (!ok) bad++; console.log(ok ? "ok  " : "NG  ", name, ok ? "" : more); };
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const run = (exe, ...args) => { try { return execFileSync(exe, args, { encoding: "utf8" }).trim(); } catch { return ""; } };
+const run = (exe, ...args) => { try { return execFileSync(exe, args, { encoding: "utf8", timeout: 30_000 }).trim(); } catch { return ""; } };
 const pids = () => (mac ? run("pgrep", "-x", "aerogu-ble") : run("powershell.exe", "-NoProfile", "-Command", "(Get-Process aerogu-ble -ErrorAction SilentlyContinue).Id")).split(/\s+/).filter(Boolean).join();
 const quit = async () => { if (mac) run("osascript", "-e", 'tell application id "jp.aerogu.studio" to quit'); else run("taskkill", "/F", "/T", "/IM", "aerogu Studio.exe"); await sleep(3000); };
 
+/** Where the app is stuck, for the log. */
+function stuck() {
+  if (!mac) return;
+  const pid = run("pgrep", "-x", "aerogu Studio").split("\n")[0];
+  console.log("processes:", run("sh", "-c", "ps ax -o pid,etime,command | grep -i 'aerogu' | grep -v grep"));
+  if (pid) console.log(run("sh", "-c", `sample ${pid} 2 -mayDie | sed -n '1,/Thread_/p;/Thread_/q'; sample ${pid} 2 -mayDie | grep -A60 'com.apple.main-thread' | head -90`));
+}
 async function start() {
   // Through the system, as a double click does: only then is the app itself asked for permissions.
   if (mac) spawn("open", ["-a", app, "--args", `--remote-debugging-port=${PORT}`]); else spawn(app, [`--remote-debugging-port=${PORT}`], { detached: true, stdio: "ignore" }).unref();
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 25; i++) {
     await sleep(1000);
     try {
-      const browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`), page = browser.contexts()[0]?.pages()[0];
+      const browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`, { timeout: 5000 }), page = browser.contexts()[0]?.pages()[0];
       if (page) { await page.locator("nav").waitFor({ timeout: 20_000 }); return { browser, page }; }
       await browser.close();
     } catch { /* not up yet */ }
   }
+  stuck();
   throw new Error("the window did not open");
 }
 const ask = (page, kind) => page.evaluate((k) => new Promise((ok) => {
@@ -48,7 +56,11 @@ console.log("Bluetooth on this machine:", first.bluetooth);
 await page.screenshot({ path: `test/out/smoke-${process.platform}.png` });
 await browser.close(); await quit();
 check("quitting ends the helper too", !pids(), pids());
-({ browser, page } = await start());
-check("the access key survives a restart", (await info(page)).hasToken);
-await browser.close(); await quit();
+// More than once: a start that hangs now and then is a bug too.
+for (let round = 1; round <= Number(process.env.ROUNDS ?? 4); round++) {
+  const begun = Date.now();
+  ({ browser, page } = await start());
+  check(`start ${round}: the access key is still there (${((Date.now() - begun) / 1000).toFixed(1)} s)`, (await info(page)).hasToken);
+  await browser.close(); await quit();
+}
 process.exit(bad ? 1 : 0);

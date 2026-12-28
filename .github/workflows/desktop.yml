@@ -17,7 +17,7 @@ jobs:
           - { os: macos-latest, name: mac }
           - { os: windows-latest, name: windows }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 25
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     defaults:
@@ -42,7 +42,7 @@ jobs:
           cp -R "/tmp/dmg/aerogu Studio.app" /Applications/
           hdiutil detach /tmp/dmg
           codesign --verify --deep --strict --verbose=2 "/Applications/aerogu Studio.app"
-          node test/smoke.mjs "/Applications/aerogu Studio.app"
+          ROUNDS=25 node test/smoke.mjs "/Applications/aerogu Studio.app"
       - name: Install and start it (Windows)
         if: matrix.name == 'windows'
         run: |
