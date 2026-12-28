@@ -96,9 +96,11 @@ class MainActivity : Activity() {
     /** Declared in the manifest: the page keeps running and only changes its colors. */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        val ground = getColor(R.color.app_background)
-        web.setBackgroundColor(ground)
-        window.decorView.setBackgroundColor(ground)
+        showTheme()
+    }
+
+    private fun showTheme() {
+        web.setBackgroundColor(BundledWeb.ground(this))
         BundledWeb.fitTheme(this)
         script("window.__aeroguTheme&&window.__aeroguTheme(${BundledWeb.isDark(this)})")
     }
@@ -140,7 +142,7 @@ class MainActivity : Activity() {
     private fun parsed(json: String?): Any = json?.let { JSONObject(it) } ?: JSONObject.NULL
 
     private fun slots() = JSONArray(store.slots.map {
-        JSONObject().put("label", it.label).put("percent", it.percent ?: JSONObject.NULL)
+        JSONObject().put("label", it.label).put("percent", it.shown ?: JSONObject.NULL)
             .put("fresh", it.fresh).put("low", it.low).put("unstable", it.unstable)
             .put("timeMs", it.timeMs)
     })
@@ -255,6 +257,7 @@ class MainActivity : Activity() {
     inner class Bridge {
         @JavascriptInterface
         fun info(): String = JSONObject()
+            .put("theme", store.theme)
             .put("dark", BundledWeb.isDark(this@MainActivity))
             .put("open", opening ?: JSONObject.NULL).also { opening = null }
             .put("permission", BatteryReader.hasPermission(this@MainActivity))
@@ -283,6 +286,16 @@ class MainActivity : Activity() {
                 ?: return
             store.save(address, name, json.takeIf { it != "null" })
             if (key == "widget") main.post { BatteryWidget.render(this@MainActivity) }
+        }
+
+        @JavascriptInterface
+        fun setTheme(theme: String) {
+            if (theme !in setOf("auto", "light", "dark")) return
+            store.theme = theme
+            main.post {
+                showTheme()
+                BatteryWidget.render(this@MainActivity)
+            }
         }
 
         @JavascriptInterface

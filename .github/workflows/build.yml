@@ -95,7 +95,7 @@ jobs:
             echo "v$version is already published; raise versionName and versionCode to publish again."
             exit 0
           fi
-          cp "$apk" "aerogu-battery-$version.apk"
-          sha256sum "aerogu-battery-$version.apk" | tee SHA256.txt
-          gh release create "v$version" "aerogu-battery-$version.apk" SHA256.txt \
-            --target "$GITHUB_SHA" --title "v$version" --notes "$(cat SHA256.txt)"
+          cp "$apk" "aerogu-studio-$version.apk"
+          sha256sum "aerogu-studio-$version.apk" | tee SHA256.txt
+          gh release create "v$version" "aerogu-studio-$version.apk" SHA256.txt \
+            --target "$GITHUB_SHA" --title "aerogu Studio v$version" --notes "$(cat SHA256.txt)"

@@ -102,3 +102,13 @@ export async function readBuild(transport: ByteTransport, timeoutMs = 8000): Pro
 
 /** The commit in a "git describe" text such as "a7e3ff5", "v1-3-ga7e3ff5" or "a7e3ff5-dirty". */
 export const commitOf = (version: string): string | null => /(?:^|-g)([0-9a-f]{7,40})(?:-dirty)?$/.exec(version)?.[1] ?? null;
+
+/**
+ * Some builds carry no commit. Then the build time tells: it lies shortly after the start of its own run,
+ * and before the next run started.
+ */
+export function builtFrom<T extends { time: string }>(builtAt: string, runs: T[]): T | undefined {
+  const at = Date.parse(builtAt);
+  const before = runs.filter((r) => Date.parse(r.time) <= at).sort((a, b) => Date.parse(b.time) - Date.parse(a.time))[0];
+  return before && at - Date.parse(before.time) <= 30 * 60_000 ? before : undefined;
+}

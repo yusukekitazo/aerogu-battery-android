@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">aerogu Battery</string>
+    <string name="app_name">aerogu Studio</string>
     <string name="widget_1x1">電池 1×1</string>
     <string name="widget_1x1_text">左右の残量だけ。残量を押すと更新</string>
     <string name="widget_2x1">電池 2×1</string>

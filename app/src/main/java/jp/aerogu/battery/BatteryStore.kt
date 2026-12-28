@@ -8,6 +8,11 @@ class BatteryStore(context: Context) {
         .getSharedPreferences("aerogu_battery", Context.MODE_PRIVATE)
 
     val address: String? get() = prefs.getString("device_address", null)
+    /** "auto" follows the phone, or "light" or "dark". For the app and the widgets. */
+    var theme: String
+        get() = prefs.getString("theme", null) ?: "auto"
+        set(value) = prefs.edit().putString("theme", value).apply()
+
     val name: String? get() = prefs.getString("device_name", null)
     val slots: List<Slot> get() = BatteryState.decode(prefs.getString("slots", null))
 

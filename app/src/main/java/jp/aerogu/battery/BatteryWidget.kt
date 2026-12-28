@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
+import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.util.SizeF
 import android.view.View
@@ -71,8 +72,8 @@ open class BatteryWidget : AppWidgetProvider() {
             "4x3" to Widget4x3::class.java
         )
 
-        /** Android refuses updates with more picture data than about 1.5 screens. */
-        private const val MAX_BYTES = 8_000_000f
+        /** Android refuses updates with more picture data than 1.5 screens: stay at half of that. */
+        private const val BYTES_PER_PIXEL = 4 * 1.5f / 2
 
         private fun ids(context: Context): IntArray {
             val manager = AppWidgetManager.getInstance(context)
@@ -87,13 +88,20 @@ open class BatteryWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val manager = AppWidgetManager.getInstance(context)
             val store = BatteryStore(context)
-            val face = WidgetFace(context)
+            // By default both versions are sent and the launcher shows the one for its mode.
+            val faces = when (store.theme) {
+                "light" -> listOf(WidgetFace(context, night = false))
+                "dark" -> listOf(WidgetFace(context, night = true))
+                else -> listOf(WidgetFace(context, night = false), WidgetFace(context, night = true))
+            }
+            val screen = context.resources.displayMetrics
+            val budget = screen.widthPixels.toFloat() * screen.heightPixels * BYTES_PER_PIXEL
             for (id in ids) {
                 val sizes = sizes(manager, id)
                 val area = sizes.sumOf { (it.width * it.height).toDouble() }.toFloat()
-                val scale = min(context.resources.displayMetrics.density, sqrt(MAX_BYTES / 4 / area))
+                val scale = min(screen.density, sqrt(budget / 4 / faces.size / area))
                 manager.updateAppWidget(
-                    id, RemoteViews(sizes.associateWith { views(context, store, face, it, scale, note) })
+                    id, RemoteViews(sizes.associateWith { views(context, store, faces, it, scale, note) })
                 )
             }
         }
@@ -111,7 +119,7 @@ open class BatteryWidget : AppWidgetProvider() {
         }
 
         private fun views(
-            context: Context, store: BatteryStore, face: WidgetFace, size: SizeF, scale: Float, note: String?
+            context: Context, store: BatteryStore, faces: List<WidgetFace>, size: SizeF, scale: Float, note: String?
         ): RemoteViews {
             val slots = store.slots
             val ready = store.address != null && BatteryReader.hasPermission(context)
@@ -155,9 +163,10 @@ open class BatteryWidget : AppWidgetProvider() {
 
             val side = kind == FaceKind.ROW
             val views = RemoteViews(context.packageName, if (side) R.layout.widget_side else R.layout.widget_bottom)
-            views.setImageViewBitmap(
-                R.id.face, face.draw(size.width, size.height, scale, kind, model, buttons)
-            )
+            val icons = faces.map {
+                Icon.createWithBitmap(it.draw(size.width, size.height, scale, kind, model, buttons))
+            }
+            views.setIcon(R.id.face, "setImageIcon", icons.first(), icons.last())
             views.setContentDescription(R.id.face, units.joinToString("、") { it.text } + "、$status")
             val refresh = if (ready) refreshIntent(context) else open(context, "home")
             views.setOnClickPendingIntent(R.id.face, refresh)

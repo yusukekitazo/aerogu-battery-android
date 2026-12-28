@@ -12,3 +12,4 @@ local.properties
 studio/node_modules/
 studio/.test/
 app/src/main/assets/
+*.whl

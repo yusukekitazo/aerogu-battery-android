@@ -3,6 +3,7 @@ package jp.aerogu.battery
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.res.Configuration
+import android.graphics.Color
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -43,11 +44,20 @@ class BundledWeb(private val activity: Activity, private val folder: String) : W
             fitTheme(activity)
         }
 
-        fun isDark(activity: Activity) = activity.resources.configuration.uiMode and
-            Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        /** The user's own choice wins over the phone's mode. */
+        fun isDark(activity: Activity) = when (BatteryStore(activity).theme) {
+            "light" -> false
+            "dark" -> true
+            else -> activity.resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        }
+
+        /** --ground in studio/src/app.css. */
+        fun ground(activity: Activity) = Color.parseColor(if (isDark(activity)) "#181818" else "#F0F0F0")
 
         /** The page and the system bar icons follow light and dark mode. */
         fun fitTheme(activity: Activity) {
+            activity.window.decorView.setBackgroundColor(ground(activity))
             val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             activity.window.decorView.post {
@@ -59,7 +69,7 @@ class BundledWeb(private val activity: Activity, private val folder: String) : W
     @SuppressLint("SetJavaScriptEnabled")
     fun create(): WebView {
         val web = WebView(activity)
-        web.setBackgroundColor(activity.getColor(R.color.app_background))
+        web.setBackgroundColor(ground(activity))
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.allowFileAccess = false

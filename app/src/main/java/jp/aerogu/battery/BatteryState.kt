@@ -1,5 +1,7 @@
 package jp.aerogu.battery
 
+import kotlin.math.abs
+
 /** One accepted measurement. */
 data class Sample(val timeMs: Long, val percent: Int)
 
@@ -20,13 +22,16 @@ data class Slot(
 ) {
     val unstable: Boolean get() = BatteryState.isUnstable(history)
 
+    /** The value to show: the middle of the last minutes while the reading swings. */
+    val shown: Int? get() = if (percent != null && unstable) BatteryState.middle(history) else percent
+
     val low: Boolean get() = !unstable && percent != null && percent <= BatteryState.LOW
 
     /** Value without the label, for layouts that show the label separately. */
     val value: String
         get() = when {
-            unstable -> "測定不安定"
             percent == null -> "--"
+            unstable -> "約$shown%"
             else -> "$percent%"
         }
 
@@ -37,16 +42,31 @@ data class Slot(
 object BatteryState {
     const val WINDOW_MS = 30 * 60 * 1000L
 
-    /** A battery does not move this much within the window in normal use. */
+    /** Only this much of the history counts: one odd value must not mark a half for long. */
+    private const val UNSTABLE_MS = 6 * 60 * 1000L
+
+    /** A battery does not move this much within minutes in normal use (it is 0.15 V). */
     const val UNSTABLE_RANGE = 20
 
     const val LOW = 20
 
+    private const val ZERO_MS = 3 * 60 * 1000L
+
     private const val MAX_SAMPLES = 20
 
+    /** Zeros are left out: ZMK reports 0 until its first measurement after a restart. */
+    private fun recent(history: List<Sample>): List<Sample> {
+        val now = history.lastOrNull()?.timeMs ?: return emptyList()
+        return history.filter { now - it.timeMs <= UNSTABLE_MS && it.percent > 0 }
+    }
+
+    fun middle(history: List<Sample>): Int? = recent(history).map { it.percent }.sorted().let { it.getOrNull(it.size / 2) }
+
     fun isUnstable(history: List<Sample>): Boolean {
-        if (history.size < 2) return false
-        return history.maxOf { it.percent } - history.minOf { it.percent } >= UNSTABLE_RANGE
+        val recent = recent(history)
+        // A single step is a cable, a charger or a restart. Going back and forth is not.
+        val steps = recent.zipWithNext { a, b -> b.percent - a.percent }.filter { abs(it) >= UNSTABLE_RANGE }
+        return steps.any { it > 0 } && steps.any { it < 0 } || steps.size > 1
     }
 
     /** The latest attempt failed as a whole: keep the values, mark them old. */
@@ -66,6 +86,10 @@ object BatteryState {
                 // ZMK reports 0 for a disconnected peripheral: not a measurement.
                 label == BatteryLabel.LEFT && percent == 0 ->
                     Slot(label, null, nowMs, fresh = true, history = recent)
+                // The connected half says 0 right after a restart. Only believe it when it lasts
+                // or when the battery was nearly empty before.
+                percent == 0 && (old?.percent ?: 100) > LOW && recent.none { it.percent == 0 && nowMs - it.timeMs >= ZERO_MS } ->
+                    Slot(label, old?.percent, old?.timeMs ?: nowMs, fresh = false, history = (recent + Sample(nowMs, 0)).takeLast(MAX_SAMPLES))
                 else ->
                     Slot(
                         label, percent, nowMs, fresh = true,

@@ -1,4 +1,4 @@
-# aerogu-battery-android
+# aerogu Studio
 
 ZMK分割キーボード（aerogu34など）用のAndroidアプリ。PCなしで次のことができる。
 
@@ -32,7 +32,8 @@ ZMK分割キーボード（aerogu34など）用のAndroidアプリ。PCなしで
 
 - 値が2つで、片方だけ User Description が「Peripheral」なら、それを左、残りを右とする。それ以外は「1」「2」
 - 左の0%は切断中の可能性があるので「--」と表示する
-- 30分以内の値の幅が20%以上なら「測定不安定」と表示する。充電の開始直後や終了直後にも出る
+- 直近6分の値が20%以上の幅で行き来したら「ゆれています」と出し、中央の値を「約80%」のように見せる。1回だけの変化（充電の開始や終了）では出ない
+- 再起動直後の0%は測定前の値なので使わず、前回の値を残す。3分以上続くか、前回が20%以下なら0%と表示する
 
 ## 権限と通信
 
@@ -58,5 +59,7 @@ AGPL-3.0（[LICENSE](LICENSE)）
 画面の見た目と、USBシリアルの書き込み手順（`serialDfu`）は [4mplelab/zmk-feature-web-firmware-updater](https://github.com/4mplelab/zmk-feature-web-firmware-updater) から（MIT License、Copyright (c) 2024 The ZMK Contributors、2026 4mple Lab、2026 cormoran）。書き込み手順の元は adafruit-nrfutil（BSD-3-Clause）。
 
 ウィジェットは `WidgetFace.kt` が大きさに合わせて1枚の絵として描く。
+
+アイコンは、aerogu34のケース、カバー、キーキャップ、トラックボールの設計データを組み立てて描画したもの。リポジトリ名とアプリの内部名（`jp.aerogu.battery`）は、上書き更新のため最初の名前のまま。
 
 書体: Chakra Petch（ウィジェット）、Zen Kaku Gothic New、Roboto、Roboto Mono（SIL Open Font License 1.1）
