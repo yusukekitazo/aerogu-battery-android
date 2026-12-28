@@ -42,7 +42,8 @@ check("the Bluetooth helper runs and stays up", before && before === pids(), `${
 const usb = await ask(page, "usbList"); check("the serial ports can be listed", Array.isArray(usb.devices), JSON.stringify(usb));
 const online = await page.evaluate(() => new Promise((ok) => { const b = window.__aeroguApp; window.__aeroguApp = (id, r) => (id === 9998 ? ok(r) : b(id, r)); window.AeroguApp.call(9998, "github", JSON.stringify({ method: "GET", path: "/zen", body: null })); }));
 check("GitHub answers", online.status > 0, JSON.stringify(online));
-await page.evaluate(() => window.AeroguApp.setToken("github_pat_smoke_test_not_a_real_key")); await sleep(1500);
+// Windows writes the key that protects it up to ten seconds later; being killed before that loses it.
+await page.evaluate(() => window.AeroguApp.setToken("github_pat_smoke_test_not_a_real_key")); await sleep(mac ? 1500 : 15_000);
 console.log("Bluetooth on this machine:", first.bluetooth);
 await page.screenshot({ path: `test/out/smoke-${process.platform}.png` });
 await browser.close(); await quit();

@@ -8,6 +8,8 @@ studio/src (TypeScript)  ──AeroguApp──>  MainActivity.kt ─> GitHub / U
 ウィジェット             BatteryWidget.kt ─> WidgetFace.kt（1枚の絵を描く）
 ```
 
+MacとWindowsは、同じ画面を `desktop/` の橋渡しで動かす。地図は [PORTING.md](PORTING.md)。橋渡しの関数や残量の判断を変えたら、両方を直す。画面の中で違うところは `info.system`（Androidでは空）で分ける。
+
 ## Kotlin（`app/src/main/java/jp/aerogu/battery/`）
 
 | ファイル | 役目 |

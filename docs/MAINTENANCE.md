@@ -37,6 +37,10 @@ AEROGU_FW=<本物の.uf2が4つ入ったフォルダ> bash tools/e2e/run.sh
 
 `picker.ts` の選択肢を増やしたら、全部をマクロに入れたキーマップを `Project` で作り、本物のFWをビルドして確かめる。
 
+### Mac と Windows
+
+`desktop/test/run.sh` と、Actionsの「Mac and Windows」。版は `desktop/package.json` の `version`。確かめ方と配り方は [PORTING.md](PORTING.md)。公開（Releases）の仕組みはまだない。
+
 ### エミュレーター
 
 `emu-check` ブランチにpushすると、Actionsの「Emulator check」がAndroid 15で、アプリの画面と全ウィジェットを撮る。`emu-check` にだけ `.github/emu.sh` `.github/seed.json` `.github/workflows/emu.yml` があり、`main` には入れない。控えは `tools/emulator/`。
