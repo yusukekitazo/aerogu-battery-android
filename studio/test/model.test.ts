@@ -175,3 +175,26 @@ test("aerogu34: what is there is read, and every change is told", () => {
   assert.deepEqual(p.changes(String, (b) => b).map((c) => c.where), ["ダブルタップ", "長押しの判定", "コンボ（16 + 17）の効き方"]);
   assert.equal(p.needsBothHalves, false);
 });
+
+for (const name of ["aerogu34", "aerogu38", "aerogu_cs", "mona2"]) test(`${name}: the ball's direction and fine tuning`, () => {
+  const keys = ["cursorX", "cursorY", "swapXY", "scrollX", "scrollY", "rotation", "snap", "deadzone", "stroke", "typingGuard", "idle"] as const;
+  const p = load(name);
+  let n = 0;
+  for (const k of keys) {
+    const was = p.get(k);
+    if (was === undefined) continue;
+    n++;
+    const others = () => keys.filter((x) => x !== k).map((x) => p.get(x));
+    const before = others();
+    for (const v of k === "rotation" ? [-10, 30] : k === "idle" ? [120] : k === "snap" ? [1, 2] : /X|Y/.test(k) ? [1 - was] : [40]) {
+      p.set(k, v);
+      assert.equal(p.get(k), v, k);
+      assert.deepEqual(others(), before, `${k} changes nothing else`);
+      assert.equal(p.changes(String, (b) => b).length, 1);
+    }
+    p.set(k, was);
+    assert.equal(p.get(k), was);
+    assert.deepEqual(p.changes(String, (b) => b), []);
+  }
+  if (name !== "mona2") { assert.equal(n, keys.length); assert.deepEqual(p.dirty, []); }
+});

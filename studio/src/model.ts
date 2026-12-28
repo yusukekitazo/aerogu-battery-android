@@ -21,9 +21,34 @@ const BUILT_IN: HoldTap[] = [
   { label: "lt", bindings: ["&mo", "&kp"], term: 200, quick: 0, idle: 0, flavor: "tap-preferred" },
 ];
 export type Setting =
-  | "cpi" | "scroll" | "mouseLayerTime" | "mouseLayer" | "inertia" | "sleep";
+  | "cpi" | "scroll" | "mouseLayerTime" | "mouseLayer" | "inertia" | "sleep"
+  /** Seconds until the keyboard rests. */
+  | "idle"
+  /** Switches, 0 or 1. */
+  | "cursorX" | "cursorY" | "swapXY" | "scrollX" | "scrollY"
+  /** Degrees, -180 to 180. */
+  | "rotation"
+  /** 0: free, 1: sideways only, 2: up and down only, until pushed hard the other way. */
+  | "snap"
+  | "deadzone" | "stroke" | "typingGuard";
+type Turn = "cursorX" | "cursorY" | "swapXY" | "scrollX" | "scrollY";
+const TURNS: Record<Turn, { flag: string; scroll: boolean }> = {
+  cursorX: { flag: "INPUT_TRANSFORM_X_INVERT", scroll: false }, cursorY: { flag: "INPUT_TRANSFORM_Y_INVERT", scroll: false }, swapXY: { flag: "INPUT_TRANSFORM_XY_SWAP", scroll: false },
+  scrollX: { flag: "INPUT_TRANSFORM_X_INVERT", scroll: true }, scrollY: { flag: "INPUT_TRANSFORM_Y_INVERT", scroll: true },
+};
+type Tuned = "rotation" | "snap" | "deadzone" | "stroke" | "typingGuard";
+/** One number in one devicetree node. `before` is the module's own default. */
+const TUNED: Record<Tuned, { name?: string; kind?: string; prop: string; before: number }> = {
+  rotation: { name: "&mouse_runtime_input_processor", prop: "rotation-degrees", before: 0 },
+  snap: { name: "&mouse_runtime_input_processor", prop: "axis-snap-mode", before: 0 },
+  deadzone: { kind: "zmk,input-processor-deadzone", prop: "threshold", before: 10 },
+  stroke: { name: "&zip_mouse_gesture", prop: "stroke-size", before: 1000 },
+  typingGuard: { name: "&zip_temp_layer", prop: "require-prior-idle-ms", before: 0 },
+};
 export interface Change { where: string; before: string; after: string }
 
+export const TURN_NAMES: Record<Turn, string> = { cursorX: "カーソルの左右を反転", cursorY: "カーソルの上下を反転", swapXY: "カーソルの縦と横を入れ替え", scrollX: "スクロールの左右を反転", scrollY: "スクロールの上下を反転" };
+export const SNAPS = ["しない", "横", "縦"];
 export const FLAVOR_NAMES: Record<string, string> = { "hold-preferred": "長押し優先", balanced: "バランス", "tap-preferred": "タップ優先", "tap-unless-interrupted": "割り込みだけ長押し" };
 export const holdName = (label: string) => ({ mt: "修飾キーの長押し", lt: "層の長押し", gesture_l: "ジェスチャーの長押し" } as Record<string, string>)[label] ?? label;
 const tidy = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -346,6 +371,47 @@ export class Project {
         .map((m) => ({ path, start: m.index!, end: m.index! + m[0].length, text: m[1] })));
   }
 
+  /** Each chain's first `&zip_xy_transform`, told apart by whether that chain scrolls. */
+  private turns(scroll: boolean): { path: string; start: number; end: number; flags: string[] }[] {
+    return this.paths(/\.(overlay|dtsi|keymap)$/).flatMap((path) => {
+      const text = blank(this.files[path]);
+      return [...walk(parse(this.files[path]))].flatMap((n) => {
+        const chain = prop(n, "input-processors");
+        if (!chain) return [];
+        const list = text.slice(chain.valueStart, chain.valueEnd);
+        const m = /&zip_xy_transform\s+(\([^)]*\)|\w+)/.exec(list);
+        if (!m || /scroll/i.test(list) !== scroll) return [];
+        const end = chain.valueStart + m.index + m[0].length;
+        return [{ path, start: end - m[1].length, end, flags: m[1].match(/INPUT_TRANSFORM_\w+/g) ?? [] }];
+      });
+    });
+  }
+
+  private tuned(key: Tuned): { path: string; node?: Node } | undefined {
+    const { name, kind, prop: want } = TUNED[key], files = this.paths(/\.(overlay|dtsi|keymap)$/);
+    for (const path of files) {
+      const node = kind ? find(this.files[path], kind)[0] : parse(this.files[path]).children.filter((n) => n.name === name).pop();
+      if (node && (kind || value(this.files[path], node, "status") !== '"disabled"')) return { path, node };
+    }
+    if (!name) return undefined;
+    // Used by a listener, but nothing set yet.
+    const path = files.find((f) => [...walk(parse(this.files[f]))].some((n) => new RegExp(`${name}\\b`).test(value(this.files[f], n, "input-processors") ?? "")));
+    return path && want !== "stroke-size" ? { path } : undefined;
+  }
+
+  private setTuned(key: Tuned, n: number) {
+    const { name, prop: which } = TUNED[key], at = () => this.tuned(key)!;
+    if (!at().node) {
+      const { path } = at(), root = parse(this.files[path]).children.find((c) => c.name === "/")!;
+      this.files[path] = splice(this.files[path], root.start, root.start, `${name} {\n};\n\n`);
+    }
+    const { path, node } = at();
+    this.files[path] = setProp(this.files[path], node!, which, `<${n}>`);
+    const mine = at().node!, same = (Object.keys(TUNED) as Tuned[]).filter((k) => TUNED[k].name === name);
+    const there = parse(this.base[path]).children.some((c) => c.name === name);
+    if (name && !there && same.every((k) => this.get(k) === TUNED[k].before)) this.files[path] = removeNode(this.files[path], mine);
+  }
+
   /** Undefined: this keyboard has no such setting. Switches are 0 or 1. */
   get(key: Setting): number | undefined {
     const first = (r: RegExp) => { const s = this.spot(r)[0]; return s && Number(s.text); };
@@ -358,6 +424,21 @@ export class Project {
       }
       case "mouseLayer": case "inertia":
         return this.spot(Project.SWITCHED[key]).length ? 1 : this.off(key).length ? 0 : undefined;
+      case "cursorX": case "cursorY": case "swapXY": case "scrollX": case "scrollY": {
+        const spot = this.turns(TURNS[key].scroll)[0];
+        return spot && Number(spot.flags.includes(TURNS[key].flag));
+      }
+      case "rotation": case "snap": case "deadzone": case "stroke": case "typingGuard": {
+        const at = this.tuned(key);
+        if (!at) return undefined;
+        const n = (at.node && this.number(this.files[at.path], at.node, TUNED[key].prop)) ?? TUNED[key].before;
+        return key === "rotation" && n > 180 ? n - 360 : n;
+      }
+      case "idle": {
+        const confs = this.paths(/\.conf$/);
+        if (!confs.length) return undefined;
+        return Math.round(Number(/^\s*CONFIG_ZMK_IDLE_TIMEOUT=(\d+)/m.exec(this.files[confs[confs.length - 1]])?.[1] ?? 30000) / 1000);
+      }
       case "sleep": {
         // Deep sleep without a wake-up pin would need the reset button.
         if (!this.paths(/\.(dtsi|overlay)$/).some((p) => /\bwakeup-source\s*;/.test(blank(this.files[p])))) return undefined;
@@ -370,7 +451,7 @@ export class Project {
   }
 
   set(key: Setting, n: number) {
-    if (!Number.isInteger(n) || n < 0) throw new Error("値が正しくありません");
+    if (!Number.isInteger(n) || n < (key === "rotation" ? -180 : 0) || n > 1_000_000) throw new Error("値が正しくありません");
     switch (key) {
       case "cpi": return this.put(Project.CPI, String(n));
       case "scroll": {
@@ -393,6 +474,25 @@ export class Project {
         else for (const s of this.spot(Project.SWITCHED[key]).reverse()) this.files[s.path] = splice(this.files[s.path], s.start, s.end, `/* ${OFF} ${tidy(s.text)} */`);
         return;
       }
+      case "cursorX": case "cursorY": case "swapXY": case "scrollX": case "scrollY": {
+        const { flag, scroll } = TURNS[key];
+        for (const t of this.turns(scroll).reverse()) {
+          const all = Object.values(TURNS).map((x) => x.flag), flags = [...t.flags.filter((f) => f !== flag), ...(n ? [flag] : [])].sort((a, b) => all.indexOf(a) - all.indexOf(b));
+          this.files[t.path] = splice(this.files[t.path], t.start, t.end, flags.length > 1 ? `(${flags.join(" | ")})` : flags[0] ?? "0");
+        }
+        return;
+      }
+      // Devicetree has no plain negative numbers: 350 degrees are the same turn as -10.
+      case "rotation": return this.setTuned(key, (n + 360) % 360);
+      case "snap": if (n > 2) throw new Error("値が正しくありません"); return this.setTuned(key, n);
+      case "deadzone": case "stroke": case "typingGuard": return this.setTuned(key, n);
+      case "idle":
+        if (n < 5) throw new Error("値が正しくありません");
+        for (const path of this.paths(/\.conf$/)) {
+          const was = this.base[path] ?? "", text = setConf(this.files[path], { CONFIG_ZMK_IDLE_TIMEOUT: n === 30 && !/^\s*CONFIG_ZMK_IDLE_TIMEOUT=/m.test(was) ? null : String(n * 1000) });
+          this.files[path] = text === `${was}\n` ? was : text;
+        }
+        return;
       case "sleep":
         for (const path of this.paths(/\.conf$/)) {
           this.files[path] = setConf(this.files[path], { CONFIG_ZMK_SLEEP: n ? "y" : "n", CONFIG_ZMK_IDLE_SLEEP_TIMEOUT: n ? String(n * 60000) : null });
@@ -404,7 +504,7 @@ export class Project {
   isChanged(key: Setting) { return this.get(key) !== this.original.get(key); }
 
   /** Both halves need new firmware when anything but the keymap side changed. */
-  get needsBothHalves(): boolean { return this.isChanged("sleep"); }
+  get needsBothHalves(): boolean { return this.isChanged("sleep") || this.isChanged("idle"); }
 
   // --- summary --------------------------------------------------------------
   changes(place: (position: number) => string, label: (binding: string) => string, key = place): Change[] {
@@ -439,6 +539,10 @@ export class Project {
       ["cpi", "カーソルの速さ", String], ["scroll", "スクロールの速さ", String],
       ["mouseLayer", "動かすとマウス層にする", (n) => (n ? "オン" : "オフ")], ["mouseLayerTime", "マウス層を保つ時間", (n) => `${n / 1000}秒`],
       ["inertia", "スクロールの慣性", (n) => (n ? "オン" : "オフ")], ["sleep", "スリープ", (n) => (n ? `${n}分` : "なし")],
+      ["idle", "休止までの時間", (n) => `${n}秒`],
+      ...(["cursorX", "cursorY", "swapXY", "scrollX", "scrollY"] as const).map((k): [Setting, string, (n: number) => string] => [k, TURN_NAMES[k], (n) => (n ? "オン" : "オフ")]),
+      ["rotation", "ボールの向きの補正", (n) => `${n}度`], ["snap", "まっすぐ動かす", (n) => SNAPS[n] ?? String(n)],
+      ["deadzone", "動き始めの遊び", String], ["stroke", "ジェスチャーに要る長さ", String], ["typingGuard", "打った直後にマウス層にしない時間", (n) => `${n / 1000}秒`],
     ];
     for (const [key, name, show] of names) if (this.isChanged(key)) list.push({ where: name, before: show(old.get(key)!), after: show(this.get(key)!) });
     const a = old.hosts(), b = this.hosts();

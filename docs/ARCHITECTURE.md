@@ -22,7 +22,7 @@ studio/src (TypeScript)  ──AeroguApp──>  MainActivity.kt ─> GitHub / U
 | BatteryLabel | 左右の判定 |
 | BatteryState | 残量の判断（ゆれ、0%、古い値、グラフ）。Android非依存でテストしやすい |
 | BatteryStore | 端末内の保存（SharedPreferences `aerogu_battery`） |
-| BatteryJob | 15分ごとと接続後の読み取り |
+| BatteryJob | 決めた間隔と、接続後の読み取り。15分より短い間隔は、1回ずつの予約をつなぐ |
 | BatteryWidget | 7種のウィジェット、ボタン、絵の差し替え |
 | WidgetFace | ウィジェットの絵。色は `FacePalette`、配置は `FaceKind` |
 | StudioLink | StudioのRPC特性との送受信。動作中はウィジェットが読みに行かない |
@@ -46,17 +46,18 @@ studio/src (TypeScript)  ──AeroguApp──>  MainActivity.kt ─> GitHub / U
 | live.ts | 試し打ち（本体のメモリだけ） |
 | guard.ts | キーボードへ送ってよい命令の許可リスト |
 | bootloader.ts | 書き込みモード、版の読み取り、ペアリング |
+| diagnostics.ts | 異常の記録、本体の情報、キーの回数。読むだけ |
 | firmware.ts | UF2の解析、左右の判定、シリアル書き込み（`serialDfu`） |
 | usb.ts / ble.ts / wire.ts | 通信の下回り |
 | constants.json | キー名と数値の表 |
 
 ## 橋渡し
 
-`AeroguApp.call(id, kind, json)` の結果は `window.__aeroguApp(id, result)` で返る。`kind`: `battery` `github` `download` `image` `pickFile` `usbList` `usbOpen` `usbWrite` `usbRead` `usbClose` `flash`。
+`AeroguApp.call(id, kind, json)` の結果は `window.__aeroguApp(id, result)` で返る。`kind`: `battery` `github` `download` `image` `pickFile` `usbList` `usbTouch` `usbOpen` `usbWrite` `usbRead` `usbClose` `flash`。
 
 `AeroguBle` は `connect` `write` `close`。結果は `window.__aeroguBle(event, payload)`、`event` は `open` `data` `written` `closed`。
 
-ほかに `info` `select` `save` `setTheme` `setToken` `openUrl` `openBluetooth` `addWidget` `askPermission` `keepAwake` `stopDrive`。
+ほかに `info` `select` `save` `setTheme` `setToken` `openUrl` `openBluetooth` `addWidget` `askPermission` `setWidgetTime` `copy` `keepAwake` `stopDrive`。
 
 ## 端末に保存するもの
 

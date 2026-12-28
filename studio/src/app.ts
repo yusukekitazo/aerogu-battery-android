@@ -12,7 +12,7 @@ import {
 } from "./flow";
 import type { Mismatch } from "./keymap";
 import { Live, LiveError } from "./live";
-import { Project, type Change, type Files, type Key, type Macro, type Setting, FLAVOR_NAMES, FLAVORS, holdName, type ComboTiming, type HoldTiming } from "./model";
+import { Project, type Change, type Files, type Key, type Macro, type Setting, FLAVOR_NAMES, FLAVORS, SNAPS, TURN_NAMES, holdName, type ComboTiming, type HoldTiming } from "./model";
 import { decode, isBootloader, isKeyboard, isKnownBoard, Usb, type UsbDevice } from "./usb";
 import { cap, describe, groups, holdChoices, MODS, NOTHING, ownOf, readKey, writeKey } from "./picker";
 
@@ -915,6 +915,14 @@ const views: Record<Screen["at"], () => Child[]> = {
       slider("scroll", "スクロールの速さ", 1, 12, 1, String),
       slider("mouseLayerTime", "マウス層を保つ時間", 300, 3000, 100, (n) => `${n / 1000}秒`)),
       div("card", label("BEHAVIOR"), div("list", toggle("mouseLayer", "動かすとマウス層にする"), toggle("inertia", "スクロールの慣性"))),
+      project.get("cursorX") !== undefined && div("card", label("DIRECTION"), div("list", ...(["cursorX", "cursorY", "swapXY", "scrollX", "scrollY"] as const).map((k) => toggle(k, TURN_NAMES[k]))),
+        p("今と逆に動かしたいところだけ切り替えます。", "note"),
+        slider("rotation", "ボールの向きの補正", -45, 45, 1, (n) => `${n}度`),
+        project.get("snap") !== undefined && div("rule", el("span", null, "まっすぐ動かす"), div("seg", SNAPS.map((name, n) => btn(name, () => edit(() => project!.set("snap", n)), "", { "aria-pressed": n === project!.get("snap") }))))),
+      project.get("deadzone") !== undefined && div("card", label("FINE TUNING"),
+        slider("deadzone", "動き始めの遊び", 0, 50, 1, String), p("触れただけでカーソルが動くときは大きく、動き出しが重いときは小さくします。", "note"),
+        slider("typingGuard", "打った直後にマウス層にしない時間", 0, 1000, 50, (n) => `${n / 1000}秒`),
+        slider("stroke", "ジェスチャーに要る長さ", 50, 1000, 10, String)),
       gestures.length > 0 && div("card", label("GESTURES"), div("list", gestures.map((g) => row(names[g.pattern] ?? g.pattern, say(g.binding), () => go({ at: "gesture", pattern: g.pattern }))))),
       p("ボールの設定は、FWに反映すると効きます。", "note"),
     ];
@@ -971,6 +979,9 @@ const views: Record<Screen["at"], () => Child[]> = {
       back({ at: "home" }, "スリープ"),
       p("使わない時間が続くと、左右とも電源をほぼ切って電池を節約します。キーを押すと戻りますが、つながるまで数秒かかります。"),
       div("grid words", [0, 15, 30, 60, 120].map((n) => btn(n ? `${n}分` : "なし", () => edit(() => project!.set("sleep", n)), "", { "aria-pressed": n === now }))),
+      p("休止までの時間", "field-name"),
+      div("grid words", [30, 60, 120, 300].map((n) => btn(n < 60 ? `${n}秒` : `${n / 60}分`, () => edit(() => project!.set("idle", n)), "", { "aria-pressed": n === project!.get("idle") }))),
+      p("使わない時間がこれだけ続くと、少し電池を節約する状態になります。押せばすぐ動きます。", "note"),
       p("変えると、左右両方にFWを書き込みます。", "note"),
     ];
   },
