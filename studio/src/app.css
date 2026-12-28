@@ -38,6 +38,8 @@ main > * { flex: none; }
 .top h1 { font-size: 24px; font-weight: 700; line-height: 1.35; letter-spacing: -.01em; }
 .top.sub-page { justify-content: flex-start; }
 .top.sub-page h1 { font-size: 20px; }
+.top.brand { justify-content: flex-start; gap: 14px; }
+.app-icon { flex: none; width: 52px; height: 52px; border-radius: 13px; background: url("./icon.png") center / cover; }
 .eyebrow { font: 700 11px/1.4 var(--font); letter-spacing: .2em; color: var(--muted); text-transform: uppercase; }
 .lead, .note { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .back { flex: none; width: 44px; padding: 0; display: grid; place-items: center; }

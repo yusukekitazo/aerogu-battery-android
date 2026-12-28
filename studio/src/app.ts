@@ -102,6 +102,8 @@ const p = (text: string, className = "") => el("p", { className }, text);
 const btn = (text: Child, onclick: () => void, className = "wide", extra: Record<string, unknown> = {}) => el("button", { type: "button", className, onclick, ...extra }, text);
 const svg = (d: string) => { const t = document.createElement("template"); t.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`; return t.content.firstChild!; };
 const go = (screen: Screen) => { s.screen = screen; s.notice = ""; s.good = ""; draw(true); void entered(); };
+/** Screens that carry the app's name rather than a tool's. */
+const brand = (eyebrow: string, title: string) => div("top brand", div("app-icon", ""), div("", el("p", { className: "eyebrow" }, eyebrow), el("h1", null, title)));
 const top = (eyebrow: string, title: string, action?: Child, lead?: string) => div("top", div("", el("p", { className: "eyebrow" }, eyebrow), el("h1", null, title), !!lead && p(lead, "lead")), action);
 const label = (text: string) => div("section-label", text);
 const chip = (text: string, tone = "") => el("span", { className: `chip ${tone}` }, text);
@@ -433,7 +435,7 @@ const row = (name: string, value: string, onclick: () => void) => btn([el("span"
 
 const views: Record<Screen["at"], () => Child[]> = {
   home() {
-    if (!info.permission) return [top("ZMK Keyboard", "aerogu Studio"), div("card", p("キーボードとつなぐために、「付近のデバイス」の許可が必要です。"), btn("許可する", () => AeroguApp.askPermission(), "wide primary"))];
+    if (!info.permission) return [brand("ZMK Keyboard", "aerogu Studio"), div("card", p("キーボードとつなぐために、「付近のデバイス」の許可が必要です。"), btn("許可する", () => AeroguApp.askPermission(), "wide primary"))];
     if (!info.address) return views.devices();
     const time = Math.max(0, ...info.slots.map((x) => x.timeMs));
     const fresh = info.slots.some((x) => x.fresh);
@@ -442,7 +444,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const sleepMinutes = project?.get("sleep");
     const status = s.reading && !time ? chip("読み取り中") : fresh ? chip("接続中", "ok") : chip("未接続");
     return [
-      top("aerogu Studio", "キーボード"),
+      brand("aerogu Studio", "キーボード"),
       s.notice && p(s.notice, "notice"),
       s.good && p(s.good, "notice good"),
       s.error && p(s.error, "notice bad"),
@@ -470,7 +472,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     ];
   },
   devices: () => [
-    info.address ? back({ at: "home" }, "キーボードを選ぶ") : top("ZMK Keyboard", "キーボードを選ぶ"),
+    info.address ? back({ at: "home" }, "キーボードを選ぶ") : brand("ZMK Keyboard", "キーボードを選ぶ"),
     !info.bluetooth && p("Bluetoothをオンにしてください。", "notice"),
     !!info.devices.length && div("card", label("PAIRED"), div("list", info.devices.map((d) => row(d.name, d.address === info.address ? "使用中" : "", () => {
       AeroguApp.select(d.address, d.name);
