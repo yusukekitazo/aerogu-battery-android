@@ -22,6 +22,7 @@ studio/src (TypeScript)  ──AeroguApp──>  MainActivity.kt ─> GitHub / U
 | BatteryLabel | 左右の判定 |
 | BatteryState | 残量の判断（ゆれ、0%、古い値、グラフ）。Android非依存でテストしやすい |
 | BatteryStore | 端末内の保存（SharedPreferences `aerogu_battery`） |
+| FirstRead | 接続した瞬間の読み取り。`ConnectReceiver` から |
 | BatteryJob | 決めた間隔と、接続後の読み取り。15分より短い間隔は、1回ずつの予約をつなぐ |
 | BatteryWidget | 7種のウィジェット、ボタン、絵の差し替え |
 | WidgetFace | ウィジェットの絵。色は `FacePalette`、配置は `FaceKind` |

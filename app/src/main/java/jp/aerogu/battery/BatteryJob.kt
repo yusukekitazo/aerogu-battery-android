@@ -108,10 +108,16 @@ class ConnectReceiver : BroadcastReceiver() {
         @Suppress("DEPRECATION")
         val device: BluetoothDevice? = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
         if (device != null && device.address == BatteryStore(context).address) {
+            // For the app's home screen and the service: whoever is waiting for the keyboard.
+            BatteryLive.connected()
             BatteryService.sync(context)
             if (!BatteryWidget.exists(context)) return
             BatteryJob.schedule(context)
+            // Once more when everything has settled, also for a half that comes later.
             BatteryJob.afterConnecting(context)
+            if (BatteryStore(context).live || BatteryLive.held) return
+            val pending = goAsync()
+            FirstRead(context.applicationContext) { pending.finish() }.start(device.address)
         }
     }
 }
