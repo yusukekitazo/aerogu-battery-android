@@ -62,3 +62,41 @@ jobs:
             desktop/out/*.dmg
             desktop/out/*.exe
           retention-days: 90
+
+  # main only. Its own tag, never "latest": that one is the Android app.
+  release:
+    needs: app
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: aerogu-studio-*
+          merge-multiple: true
+          path: files
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(jq -r .version desktop/package.json)"
+          tag="desktop-v$version"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag is already published; raise version in desktop/package.json to publish again."
+            exit 0
+          fi
+          cd files
+          test "$(ls *.dmg *.exe | wc -l)" = 2
+          sha256sum *.dmg *.exe | tee SHA256-desktop.txt
+          {
+            echo "Mac（Appleシリコン）は .dmg、Windows 10・11（64ビット）は .exe。本物のキーボードではまだ確かめていない、お試し版です。"
+            echo; echo "正式な署名がないので、初回は警告が出ます。"
+            echo "- Mac: システム設定 →「プライバシーとセキュリティ」→「このまま開く」"
+            echo "- Windows:「詳細情報」→「実行」"
+            echo; echo '```'; cat SHA256-desktop.txt; echo '```'
+          } > ../notes.md
+          gh release create "$tag" *.dmg *.exe SHA256-desktop.txt --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "aerogu Studio $version（Mac・Windows、お試し版）" --notes-file ../notes.md

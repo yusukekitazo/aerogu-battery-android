@@ -2,7 +2,7 @@
 
 2026-12-28、本人の希望: Mac（これから購入）、Windows、iPhone、iPadでも使いたい。
 
-- **Mac と Windows: 作った（0.14.0、ブランチ `desktop`）。本物のキーボードではまだ確かめていない。**
+- **Mac と Windows: 作った（0.14.0、お試し版として公開）。本物のキーボードではまだ確かめていない。**
 - iPhone と iPad: 計画だけ。
 
 ## そのまま使えるもの
@@ -44,7 +44,7 @@
 ### 確かめ方
 
 - `AEROGU_FW=<.uf2のフォルダ> bash desktop/test/run.sh`（Linux）。本物のアプリと補助プログラムを、模擬のGitHub、キーボード、ブートローダー、Bluetoothで通しで動かす。USBはOSの本物のシリアルポートを通る
-- Actionsの「Mac and Windows」。両方のOSの上で、作る、入れる、起動する、終わるまで（`test/smoke.mjs`）。出来たファイルは90日置かれる（取り出すにはGitHubへのログインが要る）。最新は [40388a8 のビルド](https://github.com/yusukekitazo/aerogu-battery-android/actions/runs/52288713525)
+- Actionsの「Mac and Windows」。両方のOSの上で、作る、入れる、起動する、終わるまで（`test/smoke.mjs`）。配るのはReleasesの `desktop-v<版>`
 
 ### 実機で最初に見ること（この順）
 

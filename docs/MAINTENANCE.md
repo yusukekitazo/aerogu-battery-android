@@ -39,7 +39,7 @@ AEROGU_FW=<本物の.uf2が4つ入ったフォルダ> bash tools/e2e/run.sh
 
 ### Mac と Windows
 
-`desktop/test/run.sh` と、Actionsの「Mac and Windows」。版は `desktop/package.json` の `version`。確かめ方と配り方は [PORTING.md](PORTING.md)。公開（Releases）の仕組みはまだない。
+`desktop/test/run.sh` と、Actionsの「Mac and Windows」。版は `desktop/package.json` の `version`。確かめ方と配り方は [PORTING.md](PORTING.md)。`main` にpushすると、`desktop-v<版>` のお試し版としてReleasesに出る。同じ版が公開済みなら何も出さない。
 
 ### エミュレーター
 
