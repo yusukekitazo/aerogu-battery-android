@@ -2,7 +2,7 @@
 appId: jp.aerogu.studio
 productName: aerogu Studio
 directories: { output: out }
-files: [dist/**, package.json, "!node_modules/**/{test,src,*.md,*.ts,*.map,binding.gyp}"]
+files: [dist/**, package.json, "!node_modules/**/*.{md,ts,map}", "!node_modules/**/binding.gyp"]
 npmRebuild: false
 electronLanguages: [ja, en, en-US]
 artifactName: aerogu-studio-${version}-${os}-${arch}.${ext}

@@ -37,6 +37,8 @@ export class UsbLink {
   private got: Buffer[] = [];
   private wake: () => void = () => {};
   private known = new Map<string, PortInfo>();
+  private seen = 0;
+  private name = "";
   constructor(private ports: () => Promise<PortInfo[]> = SerialPort.list) {}
 
   async list() {
@@ -54,7 +56,7 @@ export class UsbLink {
     const port = new SerialPort({ path: name.replace(/^\/dev\/tty\./, "/dev/cu."), baudRate, autoOpen: false });
     const wrong = await new Promise<Error | null>((ok) => port.open((e) => ok(e ?? null)));
     if (wrong) return { error: "USBを開けませんでした。ほかのアプリやブラウザで、このキーボードを開いていたら閉じてください" };
-    this.port = port; this.got = [];
+    this.port = port; this.got = []; this.seen = Date.now(); this.name = name;
     port.on("data", (b: Buffer) => { if (this.port === port) { this.got.push(b); this.wake(); } });
     port.on("error", () => {});
     port.on("close", () => { if (this.port === port) { this.port = null; this.wake(); } });
@@ -91,6 +93,12 @@ export class UsbLink {
       this.wake = () => {};
     }
     if (this.got.length) return { data: Buffer.concat(this.got.splice(0)).toString("base64") };
+    // Silence looks the same as an unplugged cable, and not every system tells.
+    if (this.port && Date.now() - this.seen > 1000) {
+      const name = this.name;
+      if (!(await this.list()).some((p) => p.name === name) && this.name === name) await this.close();
+      this.seen = Date.now();
+    }
     return this.port ? {} : { error: LOST };
   }
 

@@ -40,13 +40,16 @@ test("a whole firmware goes through a real serial port, with the app's own code"
 });
 
 test("reading waits, gives what came, and notices an unplugged cable", { skip: process.platform === "win32" }, async () => {
-  const port = await pty(() => {}), link = new UsbLink(async () => [{ path: port.path, vendorId: "1d50", productId: "615e" }]);
+  const port = await pty(() => {}); let plugged = true;
+  const link = new UsbLink(async () => (plugged ? [{ path: port.path, vendorId: "1d50", productId: "615e" }] : []));
   assert.deepEqual(await link.open("/dev/none"), { error: "キーボードが抜かれました" });
   assert.deepEqual(await link.open(port.path), { id: "" });
   assert.deepEqual(await link.read(20), {});
   setTimeout(() => port.say(Uint8Array.of(1, 2)), 20);
   assert.deepEqual(await link.read(2000), { data: "AQI=" });
-  setTimeout(() => port.unplug(), 20);
-  assert.ok((await link.read(3000)).error); assert.ok((await link.write(Uint8Array.of(1))).error);
+  setTimeout(() => { plugged = false; port.unplug(); }, 20);
+  let gone: string | undefined;
+  for (let i = 0; i < 30 && !gone; i++) gone = (await link.read(100)).error;
+  assert.ok(gone); assert.ok((await link.write(Uint8Array.of(1))).error);
   await link.close();
 });
