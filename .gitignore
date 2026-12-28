@@ -13,3 +13,5 @@ studio/node_modules/
 studio/.test/
 app/src/main/assets/
 *.whl
+tools/e2e/out/
+__pycache__/
