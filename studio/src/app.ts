@@ -1,5 +1,5 @@
 // The app's screens. State lives in `s`; every change redraws the screen.
-import { connectNative } from "./ble";
+import { connectNative, preferCable } from "./ble";
 import { builtFrom, commitOf, enterBootloader, readBuild, readPairings, type Pairing, preferUsb, readConnections, selectHost } from "./bootloader";
 import { bounced, clearIncidents, openSwitches, readHealth, type Health, type Incident, type Switch } from "./diagnostics";
 import type { ByteTransport } from "./guard";
@@ -13,10 +13,10 @@ import {
 import type { Mismatch } from "./keymap";
 import { Live, LiveError } from "./live";
 import { Project, type Change, type Files, type Key, type Macro, type Setting, FLAVOR_NAMES, FLAVORS, SNAPS, TURN_NAMES, holdName, type ComboTiming, type HoldTiming, type MacroTiming } from "./model";
-import { decode, isBootloader, isKeyboard, isKnownBoard, Usb, type UsbDevice } from "./usb";
+import { cableStudio, decode, isBootloader, isKeyboard, isKnownBoard, Usb, type UsbDevice } from "./usb";
 import { cap, describe, groups, holdChoices, MODS, NOTHING, ownOf, readKey, typing, writeKey } from "./picker";
 
-/** Implemented by AppBridge.kt. */
+/** Implemented by MainActivity.kt, and by desktop/src for Mac and Windows. */
 interface NativeApp {
   info(): string;
   select(address: string, name: string): void;
@@ -35,6 +35,8 @@ interface NativeApp {
   /** Ends the wait for the bootloader's drive; a write under way goes on. */
   stopDrive(): void;
   askPermission(): void;
+  /** Mac and Windows: whether the app starts with the computer. */
+  setLogin?(on: boolean): void;
   call(id: number, kind: string, argument: string): void;
 }
 declare const AeroguApp: NativeApp;
@@ -52,6 +54,8 @@ interface Version { sha: string; title: string; time: string; checked: boolean; 
 interface Build { id: number; sha: string; title: string; time: string }
 interface Saved { loaded: Loaded; edited: Files }
 interface Info {
+  /** Mac and Windows only. */
+  system?: "Mac" | "Windows" | "Linux"; login?: boolean;
   /** The screen a widget's button asked for, told once. */
   open: string | null;
   dark: boolean; theme: Theme; live: boolean; minutes: number;
@@ -107,6 +111,15 @@ let project: Project | null = null;
 let loaded: Loaded | null = null;
 let live: Live | null = null;
 const usb = new Usb((kind, argument) => call(kind, argument));
+/** What the app runs on, in words. */
+const machine = info.system === "Mac" ? "Mac" : info.system ? "PC" : "スマホ", here = `この${machine}`;
+document.documentElement.dataset.system = info.system ?? "Android";
+/** Chosen over the cable, without Bluetooth: the address says so. */
+const CABLE = "usb:";
+const onCable = () => !!info.address?.startsWith(CABLE);
+// A computer often has the keyboard on its cable. Then Studio's messages go that way, if the keyboard answers there.
+if (info.system) preferCable(() => cableStudio(usb, info.name));
+const allow = info.system ? "" : "「許可しますか」と出たら、OKを押してください。";
 
 // --- drawing ----------------------------------------------------------------
 type Child = Node | string | null | undefined | false | Child[];
@@ -467,13 +480,13 @@ async function loadBuilds() {
 
 async function loadHosts() {
   if (!info.permission || s.progress || s.hostsState === "reading") return;
-  const mine = info, here = () => info === mine && s.screen.at === "hosts";
+  const mine = info, on = () => info === mine && s.screen.at === "hosts";
   s.hostsState = "reading"; draw();
   let link: AbortController | null = null;
   try {
     const transport = await connectNative();
     link = transport.abortController;
-    if (here()) {
+    if (on()) {
       quiet = link;
       const found = await readConnections(transport);
       if (info === mine) { s.hostsState = found ? "" : "missing"; if (found) saveHosts(found); }
@@ -482,7 +495,7 @@ async function loadHosts() {
   link?.abort();
   if (quiet === link) quiet = null;
   if (info === mine && s.hostsState === "reading") s.hostsState = "";
-  if (here()) draw();
+  if (on()) draw();
 }
 
 /** Moves the keyboard to another device, or to USB or Bluetooth first. The same as pressing its key. */
@@ -507,13 +520,13 @@ async function connection(what: (t: ByteTransport) => Promise<boolean | null>) {
 
 async function loadHealth() {
   if (!info.permission || s.healthState === "reading") return;
-  const mine = info, here = () => info === mine && s.screen.at === "health";
+  const mine = info, on = () => info === mine && s.screen.at === "health";
   s.healthState = "reading" as typeof s.healthState; draw();
   let link: AbortController | null = null, state: "" | "failed" | "missing" = "failed";
   try {
     const transport = await connectNative();
     link = transport.abortController;
-    if (here()) {
+    if (on()) {
       quiet = link;
       const found = await readHealth(transport);
       if (info === mine) { state = found ? "" : "missing"; s.health = found ?? s.health; }
@@ -522,7 +535,7 @@ async function loadHealth() {
   link?.abort();
   if (quiet === link) quiet = null;
   if (info === mine) s.healthState = state;
-  if (here()) draw();
+  if (on()) draw();
 }
 
 async function clearLog() {
@@ -541,29 +554,29 @@ async function clearLog() {
 /** Counts key presses for as long as the screen is open. */
 async function watchSwitches() {
   if (!info.permission || !project) return;
-  const mine = info, here = () => info === mine && s.screen.at === "switches";
+  const mine = info, on = () => info === mine && s.screen.at === "switches";
   s.switches = null; draw();
-  let link: AbortController | null = null, error = "キーボードから読めません。スマホにつないで、もう一度開いてください。";
+  let link: AbortController | null = null, error = `キーボードから読めません。${machine}につないで、もう一度開いてください。`;
   try {
     const transport = await connectNative();
     link = transport.abortController;
-    if (!here()) throw new Error();
+    if (!on()) throw new Error();
     quiet = link;
     const read = await openSwitches(transport, project.layers()[0].bindings.length);
     if (!read) error = "このキーボードのFWは、キーの回数を数えていません。";
-    for (let start: Switch[] | null = null; read && here();) {
+    for (let start: Switch[] | null = null; read && on();) {
       const now = await read();
       if (!now) break;
       start ??= now;
       const before = JSON.stringify(s.switches?.now);
       s.switches = { start, now, error: "" };
-      if (here() && before !== JSON.stringify(now)) draw();
+      if (on() && before !== JSON.stringify(now)) draw();
       await sleep(400);
     }
   } catch { /* told below */ }
   link?.abort();
   if (quiet === link) quiet = null;
-  if (!here()) return;
+  if (!on()) return;
   s.switches = { ...(s.switches ?? { start: [], now: [] }), error };
   draw();
 }
@@ -593,9 +606,9 @@ function hostTitle(i: number): string {
   const list = info.hosts?.list, host = list?.[i];
   if (hostNick(i)) return hostNick(i);
   if (host?.name) return host.name;
-  // This phone is connected by itself, or it is the only Android among the connected.
-  const on = list?.map((h, n) => ({ ...h, n })).filter((h) => h.n && h.connected) ?? [], android = on.filter((h) => h.os === "Android");
-  if ((on.length === 1 ? on[0] : android.length === 1 ? android[0] : null)?.n === i) return "このスマホ";
+  // This device is connected by itself, or it is the only one with its system among the connected.
+  const on = list?.map((h, n) => ({ ...h, n })).filter((h) => h.n && h.connected) ?? [], alike = on.filter((h) => h.os === (info.system ?? "Android"));
+  if ((on.length === 1 && !onCable() ? on[0] : alike.length === 1 ? alike[0] : null)?.n === i) return here;
   return host?.os ? `${host.os}の機器` : `${i}番の機器`;
 }
 function outcomeText(i: number, os: string): string {
@@ -638,7 +651,7 @@ function clearKeys(): string {
 let quiet: AbortController | null = null;
 /** Asks the connected half which firmware it runs, and compares with what was written last. */
 async function readVersion() {
-  if (s.versionRead || s.screen.at !== "home" || s.progress || !info.slots.some((x) => x.fresh)) return;
+  if (s.versionRead || s.screen.at !== "home" || s.progress || !(onCable() || info.slots.some((x) => x.fresh))) return;
   const mine = info;
   try {
     const transport = await connectNative();
@@ -688,6 +701,27 @@ async function readBattery(tries = 0) {
 (window as any).__aeroguBattery = (r: { slots: Slot[]; error: string | null }) => {
   info.slots = r.slots; s.watching = !r.error;
   if (s.screen.at === "home" && !s.progress) draw();
+};
+
+/** Changes to another keyboard. */
+function choose(address: string, name: string) {
+  AeroguApp.select(address, name);
+  info = JSON.parse(AeroguApp.info()) as Info;
+  Object.assign(s, { mismatches: null, repos: null, paths: null, layer: 0, key: 0, error: "", live: "off", loading: "", reading: false, progress: null, notice: "", runs: null, versionRead: false, running: null, files: null, health: null, healthState: "", switches: null, hostsState: "" });
+  restore(); go({ at: "home" }); void reload();
+}
+async function useCable() {
+  s.error = ""; draw();
+  const link = await cableStudio(usb, null);
+  link?.abortController.abort();
+  if (link) choose(CABLE + link.label, link.label);
+  else { s.error = "USBケーブルのキーボードが見つからないか、返事がありません。データ通信できるケーブルで、ボールのある側をつないでください。キーボードの入力先が別の機器のときは、USBに切り替えてください。"; draw(); }
+}
+/** Mac and Windows: another keyboard has connected or left. */
+(window as any).__aeroguDevices = () => {
+  const now = JSON.parse(AeroguApp.info()) as Info;
+  Object.assign(info, { bluetooth: now.bluetooth, devices: now.devices });
+  if (!s.progress && (s.screen.at === "devices" || !info.address)) draw();
 };
 
 // --- screens --------------------------------------------------------------------
@@ -740,7 +774,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const fresh = info.slots.some((x) => x.fresh);
     const clock = time ? new Date(time).toLocaleTimeString("ja-JP", { hour: "numeric", minute: "2-digit" }) : "";
     const n = changes().length;
-    const status = s.reading && !time ? chip("読み取り中") : fresh ? chip("接続中", "ok") : chip("未接続");
+    const status = onCable() ? chip("USB") : s.reading && !time ? chip("読み取り中") : fresh ? chip("接続中", "ok") : chip("未接続");
     return [
       brand("aerogu Studio", "キーボード"),
       s.notice && p(s.notice, "notice"),
@@ -748,7 +782,7 @@ const views: Record<Screen["at"], () => Child[]> = {
       s.error && p(s.error, "notice bad"),
       div("card",
         div("card-head", el("h2", null, info.name, status), btn("切り替え", () => go({ at: "devices" }), "ghost")),
-        label("BATTERY"), batteryView(),
+        label("BATTERY"), batteryView(), onCable() && p("残量は、Bluetoothでつないだときに出ます。", "note"),
         !!clock && p(fresh ? `${clock} に更新${s.watching ? "・自動で更新中" : ""}` : `${clock} に読んだ値です`, "note")),
       !!s.mismatches?.length && div("card", label("CHECK"), div("list", row("本体に残った設定", `${s.mismatches.length}か所`, () => go({ at: "stored" })))),
       !info.hasToken && div("card", label("SETUP"), p("キーや設定を変えるには、最初に1回だけGitHubとつなぎます。"), btn("GitHubとつなぐ", () => go({ at: "token" }), "wide primary")),
@@ -776,21 +810,21 @@ const views: Record<Screen["at"], () => Child[]> = {
         info.target && row("GitHubから読み込み直す", info.target.repo.split("/")[1], () => { go({ at: "home" }); void reload(); }),
         info.hasToken ? row("アクセスキー", "登録済み", () => go({ at: "token" })) : row("GitHubとつなぐ", "", () => go({ at: "token" }))),
       group("APP",
-        row("ウィジェットの残量", widgetTime(info.live ? 0 : info.minutes), () => go({ at: "live" })),
-        row("ウィジェットを追加", "", () => go({ at: "widget" })),
+        info.system && btn([`${info.system === "Mac" ? "ログイン" : "Windowsの起動"}と同時に始める`, div("switch")], () => { info.login = !info.login; AeroguApp.setLogin!(info.login); draw(); }, "row", { role: "switch", "aria-checked": !!info.login }),
+        !info.system && row("ウィジェットの残量", widgetTime(info.live ? 0 : info.minutes), () => go({ at: "live" })),
+        !info.system && row("ウィジェットを追加", "", () => go({ at: "widget" })),
         row("画面の明るさ", THEMES.find(([t]) => t === info.theme)![1], () => go({ at: "theme" }))),
+      info.system && p(`窓を閉じても、${info.system === "Mac" ? "画面上のメニューバー" : "画面右下のタスクトレイ"}に残量を出し続けます。`, "note"),
     ];
   },
   devices: () => [
     info.address ? back({ at: "home" }, "キーボードを選ぶ") : brand("ZMK Keyboard", "キーボードを選ぶ"),
-    !info.bluetooth && p("Bluetoothをオンにしてください。", "notice"),
-    !!info.devices.length && div("card", label("PAIRED"), div("list", info.devices.map((d) => row(d.name, d.address === info.address ? "使用中" : "", () => {
-      AeroguApp.select(d.address, d.name);
-      info = JSON.parse(AeroguApp.info()) as Info;
-      Object.assign(s, { mismatches: null, repos: null, paths: null, layer: 0, key: 0, error: "", live: "off", loading: "", reading: false, progress: null, notice: "", runs: null, versionRead: false, running: null, files: null, health: null, healthState: "", switches: null, hostsState: "" });
-      restore(); go({ at: "home" }); void reload();
-    })))),
-    p("ペアリング済みの機器が出ます。新しいキーボードは、先にスマホのBluetooth設定でペアリングしてください。", "note"),
+    !info.bluetooth && p(info.system === "Mac" ? "Bluetoothをオンにしてください。オンなのに出るときは、システム設定の「プライバシーとセキュリティ」→「Bluetooth」で、aerogu Studioを許可してください。" : "Bluetoothをオンにしてください。", "notice"),
+    !info.bluetooth && info.system === "Mac" && btn("許可の設定を開く", () => AeroguApp.askPermission(), "wide"),
+    !!info.devices.length && div("card", label("PAIRED"), div("list", info.devices.map((d) => row(d.name, d.address === info.address ? "使用中" : "", () => choose(d.address, d.name))))),
+    p(`${info.system ? "つながっている" : "ペアリング済みの"}機器が出ます。新しいキーボードは、先に${machine}のBluetooth設定でペアリングしてください。`, "note"),
+    info.system && btn("Bluetooth設定を開く", () => AeroguApp.openBluetooth(), "wide"),
+    info.system && div("card", label("CABLE"), p("Bluetoothで出ないときは、キーボードのボールのある側をUSBケーブルでつないで使えます。残量は出ません。", "note"), btn("USBケーブルのキーボードを使う", () => void useCable(), "wide"), s.error && p(s.error, "notice bad")),
     info.target && btn("リポジトリを選び直す", () => { setTarget(null); info.project = null; AeroguApp.save(info.address!, "project", "null"); restore(); go({ at: "home" }); void reload(); }),
   ],
   token() {
@@ -808,7 +842,7 @@ const views: Record<Screen["at"], () => Child[]> = {
         AeroguApp.setToken(token); info.hasToken = true; s.error = "";
         go({ at: "home" }); void reload();
       }, "wide primary"),
-      p("キーはこのスマホの中に暗号化して保存し、GitHub以外には送りません。", "note")),
+      p(`キーは${here}の中に暗号化して保存し、GitHub以外には送りません。`, "note")),
     ];
   },
   keys() {
@@ -1034,7 +1068,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const half = (name: string, all: Incident[] | null) => [el("h2", null, name), all === null ? p(name === "左手" ? "左手からは読めません。左手のFWに記録の機能が入っていないか、右手とつながっていません。" : "このFWには、記録の機能が入っていません。", "note")
       : !all.length ? p("異常の記録はありません。", "note")
       : div("list", all.slice(0, 20).map((i) => el("div", { className: "row" }, div("names", el("span", null, INCIDENTS[i.kind]), el("div", { className: "note" }, i.detail)), el("span", null, `起動から${duration(i.uptimeS)}`))))];
-    const state = { "": "今の状態です。", reading: "キーボードから読んでいます", failed: "今は読めません。キーボードをスマホにつないでください。", missing: "このキーボードのFWには、診断の機能が入っていません。" }[s.healthState];
+    const state = { "": "今の状態です。", reading: "キーボードから読んでいます", failed: `今は読めません。キーボードを${machine}につないでください。`, missing: "このキーボードのFWには、診断の機能が入っていません。" }[s.healthState];
     return [
       back({ at: "settings" }, "診断"),
       div("card-head", p(state, "note"), s.healthState !== "reading" && btn("読み直す", () => void loadHealth(), "ghost")),
@@ -1136,9 +1170,9 @@ const views: Record<Screen["at"], () => Child[]> = {
     s.error && p(s.error, "notice bad"),
     !s.pairings && !s.error && p("キーボードから読んでいます", "note"),
     s.pairings && div("card", label("PAIRED DEVICES"), s.pairings.length
-      ? div("list", s.pairings.map((x) => el("div", { className: "row" }, el("span", { className: "label" }, `BT ${x.index}`), el("span", { className: "names" }, x.name || x.address.replace(/ .*/, "")), el("span", null, x.active ? "このスマホ" : x.connected ? "接続中" : ""))))
+      ? div("list", s.pairings.map((x) => el("div", { className: "row" }, el("span", { className: "label" }, `BT ${x.index}`), el("span", { className: "names" }, x.name || x.address.replace(/ .*/, "")), el("span", null, x.active ? (info.system ? "入力先" : here) : x.connected ? "接続中" : ""))))
       : p("ペアリングは残っていません。", "note")),
-    !!s.pairings?.length && p("消すと、このスマホともつながらなくなります。使う機器すべてで、登録の解除とペアリングのやり直しが必要です。", "notice"),
+    !!s.pairings?.length && p(`消すと、${here}ともつながらなくなります。使う機器すべてで、登録の解除とペアリングのやり直しが必要です。`, "notice"),
     !!s.pairings?.length && btn("すべて消す", confirmUnpair, "wide danger"),
     !!s.error && btn("もう一度読む", () => go({ at: "pairings" })),
   ],
@@ -1169,7 +1203,7 @@ const views: Record<Screen["at"], () => Child[]> = {
       top("Pairing", "ペアリングと配列"),
       s.error && p(s.error, "notice bad"),
       n > 0 && btn(`FWに反映する（${n}か所）`, () => go({ at: "review" }), "wide primary"),
-      div("card-head", p(s.hostsState === "reading" ? "キーボードから読んでいます" : s.hostsState === "failed" ? `今は読めません。${list ? "前回の状況です。" : ""}キーボードをスマホにつないでください。` : s.hostsState === "missing" ? "このキーボードのFWは、ペアリングの状況を答えられません。" : "今の状況です。", "note"), s.hostsState !== "reading" && btn("読み直す", () => void loadHosts(), "ghost")),
+      div("card-head", p(s.hostsState === "reading" ? "キーボードから読んでいます" : s.hostsState === "failed" ? `今は読めません。${list ? "前回の状況です。" : ""}キーボードを${machine}につないでください。` : s.hostsState === "missing" ? "このキーボードのFWは、ペアリングの状況を答えられません。" : "今の状況です。", "note"), s.hostsState !== "reading" && btn("読み直す", () => void loadHosts(), "ghost")),
       problem && p(`このキーボードでは、配列とCommandの設定は使えません。${problem}`, "notice"),
       !project && p("配列を変えるには、先にホームでGitHubとつないでください。", "notice"),
       ...shown.map(card),
@@ -1186,7 +1220,7 @@ const views: Record<Screen["at"], () => Child[]> = {
           : el("ol", null, [
             free.length && switchKey(free[0] - 1) ? `キーボードで${switchKey(free[0] - 1)}を押す（空いている${free[0]}番に切り替わる）` : "キーボードで、空いている番号のキーを押す",
             `つなぎたいPCやスマホのBluetooth設定を開き、「${info.name}」を選ぶ`,
-            "ここに戻って「読み直す」を押す（スマホの番号に戻してから）",
+            `ここに戻って「読み直す」を押す（${machine}の番号に戻してから）`,
           ].map((t) => el("li", null, t))),
         free.length > 0 && p(`空き: ${free.join("、")}番`, "note"),
         danger && p(danger, "notice")),
@@ -1202,7 +1236,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const save = (name: string) => { saveHosts({ names: { ...info.hosts?.names, [hostKey(index)]: name.trim() } }); go({ at: "hosts" }); };
     return [
       back({ at: "hosts" }, `${index}番の名前`),
-      div("card", p("このスマホの中だけで使う名前です。キーボードには書き込みません。", "note"), input, btn("保存", () => save(input.value), "wide primary")),
+      div("card", p(`${here}の中だけで使う名前です。キーボードには書き込みません。`, "note"), input, btn("保存", () => save(input.value), "wide primary")),
     ];
   },
   live: () => [
@@ -1293,7 +1327,7 @@ async function unpairAll() {
     if (found.list.some((x) => x.active) && !sent) failed++;
     if (failed) throw new LiveError(`${failed}台分を消せませんでした。もう一度開いて、残りを確かめてください。`);
     s.progress = {
-      step: -1, title: "ペアリングを消しました", detail: `次に、スマホのBluetooth設定で「${info.name}」の登録を解除してから、もう一度ペアリングしてください。PCなど、ほかの機器でも同じです。`,
+      step: -1, title: "ペアリングを消しました", detail: `次に、${machine}のBluetooth設定で「${info.name}」の登録を解除してから、もう一度ペアリングしてください。${info.system ? "スマホ" : "PC"}など、ほかの機器でも同じです。`,
       choices: [{ label: "Bluetooth設定を開く", main: true, run: () => AeroguApp.openBluetooth() }, { label: "ホームに戻る", run: finish }],
     };
   } catch (e) {
@@ -1304,7 +1338,7 @@ async function unpairAll() {
   draw();
 }
 
-const THEMES: [Theme, string][] = [["auto", "スマホの設定に合わせる"], ["light", "ライト"], ["dark", "ダーク"]];
+const THEMES: [Theme, string][] = [["auto", `${machine}の設定に合わせる`], ["light", "ライト"], ["dark", "ダーク"]];
 
 /** The sizes of BatteryWidget.kt. */
 const WIDGETS = [
@@ -1479,7 +1513,7 @@ async function download() {
   const { files, error } = await call<{ files: string[]; error?: string }>("download", { repo: t.repo, artifact: artifact.id, digest: artifact.digest ?? null });
   if (error) throw new FlowError(error);
   const pick = (title: string, options: string[]) => new Promise<string>((resolve) => { s.progress = { step: 1, title, detail: "次からは自動で選びます。", choices: options.map((f) => ({ label: f, run: () => resolve(f) })) }; draw(); });
-  const file = centralFile(files, t.file) ?? await pick("ボールのある側（スマホとつながる側）のFWを選んでください", selectable(files));
+  const file = centralFile(files, t.file) ?? await pick(`ボールのある側（${machine}とつながる側）のFWを選んでください`, selectable(files));
   const second = halves === "central" ? t.other : otherFile(files, file) ?? t.other ?? await pick("反対側のFWを選んでください", selectable(files).filter((f) => f !== file));
   const list: Flash[] = [...(halves !== "other" ? [{ file, central: true }] : []), ...(halves !== "central" ? [{ file: second!, central: false }] : [])];
   // The contents tell the halves apart, whatever the files are called.
@@ -1577,14 +1611,14 @@ async function flash(): Promise<void> {
     const sent: boolean = !late && item.central && !(await bootDevice()) && await askBootloader();
     const touch = cable && !silent.has(cable.name);
     const answer: UsbDevice | "drive" | "again" | "touch" | "moved" | "late" = await wait<UsbDevice | "moved", "drive" | "again" | "touch">(sent
-      ? { step: 3, title: `${word}にケーブルをさしてください`, detail: "スマホとつなぐと、自動で書き込みます。もうさしてあるときは、そのまま待ってください。" }
+      ? { step: 3, title: `${word}にケーブルをさしてください`, detail: `${machine}とつなぐと、自動で書き込みます。もうさしてあるときは、そのまま待ってください。` }
       : { step: 2, title: `${word}を書き込みモードにして、ケーブルでつないでください`, detail: `${flashing.some((f) => f.done) && !cable ? "書き終わった手のケーブルを抜きます。" : ""}${late ? "書き込みモードがまだ見つかりません。ケーブルをさして、" : silent.size ? "書き込みモードになりませんでした。このFWは対応していないようです。" : ""}${bootloaderKey(side)}リセットボタンを素早く2回押します。つながると、自動で書き込みます。` },
       [...(!sent && touch ? [{ label: "リセットを押さずに試す（対応FWだけ）", value: "touch" as const }] : []), ...(item.central && !sent ? [{ label: "もう一度、自動で切り替える", value: "again" as const }] : []), { label: "進まないとき：ドライブで書き込む", value: "drive" }],
       async () => (await bootDevice()) ?? (!sent && (await cableKeyboard())?.name !== cable?.name ? "moved" : null), sent ? 40 : Infinity);
     late = answer === "late";
     if (answer === "drive") drive = true;
     else if (answer === "touch") {
-      show(2, "書き込みモードに切り替えています", "「許可しますか」と出たら、OKを押してください。");
+      show(2, "書き込みモードに切り替えています", allow);
       const problem = await usb.touch(cable!);
       if (problem) throw new FlowError(problem);
       for (let i = 0; i < 30 && !device; i++) { device = await bootDevice(); if (!device) await sleep(400); }
@@ -1613,7 +1647,7 @@ async function flash(): Promise<void> {
 
 /** Straight to the bootloader over its serial port. Returns the half's serial number. */
 async function writeSerial(device: UsbDevice, item: Flash, image: FirmwareImage, word: string): Promise<string> {
-  show(3, `${word}に書き込みます`, "「許可しますか」と出たら、OKを押してください。");
+  show(3, `${word}に書き込みます`, allow);
   let line: Awaited<ReturnType<Usb["open"]>>;
   try { line = await usb.open(device); } catch (e) { throw new FlowError(message(e)); }
   try {
@@ -1639,7 +1673,7 @@ async function writeSerial(device: UsbDevice, item: Flash, image: FirmwareImage,
 
 /** The old way: the bootloader's USB drive. */
 async function writeDrive(item: Flash, word: string): Promise<string> {
-  show(3, `${word}にケーブルをさしてください`, "キーボードのドライブが見つかると、自動で書き込みます。最初の1回だけ、ドライブの使用許可が出ます。");
+  show(3, `${word}にケーブルをさしてください`, `キーボードのドライブが見つかると、自動で書き込みます。${info.system === "Windows" ? "" : "最初の1回だけ、ドライブの使用許可が出ます。"}`);
   let stopped = false;
   s.progress!.choices = [{ label: "やめる", run: () => { stopped = true; s.progress!.choices = undefined; draw(); AeroguApp.stopDrive(); } }];
   draw();

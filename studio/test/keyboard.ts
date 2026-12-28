@@ -41,6 +41,7 @@ export function keyboard(source: string, locked = false, version = "a7e3ff5") {
     const [n, call] = fields(m);
     const [r] = fields(call.bytes!);
     log.push(call.no * 100 + r.no);
+    if (call.no === 3 && r.no === 1) return reply(n.value, 3, bytesField(1, [...bytesField(1, words("Aerogu34")), ...bytesField(2, [1, 2])]));
     if (call.no === 5 && r.no === 1) return reply(n.value, 5, bytesField(1, layers.flatMap((l, i) => bytesField(1, [...varintField(1, i), ...bytesField(2, [65]), ...l.flatMap((b) => bytesField(3, b))]))));
     if (call.no === 5 && r.no === 5) return reply(n.value, 5, varintField(5, 1));
     if (call.no === 5 && r.no === 2) {

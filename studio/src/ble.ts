@@ -2,7 +2,7 @@
 // only ever talks to the keyboard chosen in the app, so there is no picker.
 import type { ByteTransport } from "./guard";
 
-/** Implemented by StudioBridge.kt. Results arrive through `__aeroguBle`. */
+/** Implemented by StudioLink.kt, and by desktop/src/ble.ts. Results arrive through `__aeroguBle`. */
 export interface NativeBle { connect(): void; write(base64: string): void; close(): void }
 declare global {
   interface Window {
@@ -14,7 +14,15 @@ declare global {
 const encode = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const decode = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
-export function connectNative(): Promise<ByteTransport> {
+let cable: (() => Promise<ByteTransport | null>) | null = null;
+/** Mac and Windows: a way to ask over the USB cable first. */
+export const preferCable = (way: typeof cable) => { cable = way; };
+
+export async function connectNative(): Promise<ByteTransport> {
+  return (await cable?.().catch(() => null)) ?? overBluetooth();
+}
+
+function overBluetooth(): Promise<ByteTransport> {
   const native = window.AeroguBle!;
   return new Promise((resolve, reject) => {
     const abortController = new AbortController();

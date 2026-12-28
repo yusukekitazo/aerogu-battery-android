@@ -1,0 +1,30 @@
+{
+  "name": "aerogu-studio-desktop",
+  "productName": "aerogu Studio",
+  "version": "0.14.0",
+  "description": "aerogu Studio for Mac and Windows",
+  "author": "yusukekitazo",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "ui": "cd ../studio && npm run build && cd ../desktop && node -e \"fs.rmSync('dist/ui',{recursive:true,force:true});fs.cpSync('../app/src/main/assets/ui','dist/ui',{recursive:true});fs.copyFileSync('../studio/src/icon.png','dist/icon.png')\"",
+    "build": "esbuild src/main.ts src/preload.ts --bundle --platform=node --format=cjs --out-extension:.js=.cjs --external:electron --external:serialport --outdir=dist",
+    "typecheck": "tsc --noEmit",
+    "test": "esbuild test/*.test.ts --bundle --platform=node --format=esm --external:serialport --external:electron --outdir=.test && node --test .test/*.js",
+    "start": "npm run ui && npm run build && electron ."
+  },
+  "dependencies": {
+    "serialport": "13.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.25.0",
+    "fflate": "0.8.4",
+    "playwright-core": "^1.50.0",
+    "typescript": "^5.7.0"
+  }
+}

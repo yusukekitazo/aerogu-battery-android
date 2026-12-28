@@ -15,3 +15,9 @@ app/src/main/assets/
 *.whl
 tools/e2e/out/
 __pycache__/
+desktop/node_modules/
+desktop/dist/
+desktop/out/
+desktop/.test/
+desktop/test/out/
+desktop/ble/target/

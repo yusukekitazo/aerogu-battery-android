@@ -124,3 +124,6 @@ nav button[aria-current] { color: var(--text); font-weight: 700; }
 .card.now { border-color: var(--ok); }
 .field-name { font-size: 13px; font-weight: 500; }
 .rule { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .rule .seg { flex: 0 0 150px; }
+/* With a mouse: nothing hidden at the side, and buttons that react to the pointer. */
+:root:not([data-system="Android"]) .seg { flex-wrap: wrap; }
+@media (hover: hover) and (pointer: fine) { button:hover:not(:disabled) { border-color: var(--muted); } .row:hover { color: var(--accent); } }
