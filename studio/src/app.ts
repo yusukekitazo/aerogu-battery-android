@@ -17,6 +17,7 @@ interface NativeApp {
   info(): string;
   select(address: string, name: string): void;
   save(address: string, key: "target" | "job" | "project" | "versions" | "widget", json: string): void;
+  setTheme(theme: Theme): void;
   setToken(token: string): void;
   openUrl(url: string): void;
   addWidget(size: string): void;
@@ -30,6 +31,7 @@ declare const AeroguApp: NativeApp;
 interface Slot { label: string; percent: number | null; fresh: boolean; low: boolean; unstable: boolean; timeMs: number }
 /** Survives closing the app, so that a running build is picked up again. */
 interface Job { commit?: string; undo?: { files: Files; entries: Loaded["entries"] }; run?: number; title?: string; time?: string; halves?: Halves; clean?: boolean; flash?: Flash[] }
+type Theme = "auto" | "light" | "dark";
 type Side = "left" | "right";
 type Halves = "both" | "central" | "other";
 /** One half to write. `id`: the serial number of the half this was started on. */
@@ -41,13 +43,13 @@ interface Saved { loaded: Loaded; edited: Files }
 interface Info {
   /** The screen a widget's button asked for, told once. */
   open: string | null;
-  dark: boolean;
+  dark: boolean; theme: Theme;
   permission: boolean; bluetooth: boolean; devices: { address: string; name: string }[]; address: string | null; name: string;
   hasToken: boolean; slots: Slot[]; target: Target | null; job: Job | null; project: Saved | null;
   versions: Partial<Record<Side, Version>> | null;
 }
 type Screen =
-  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" }
+  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" }
   | { at: "update"; build: Build; halves: Halves; clean: boolean }
   | { at: "combo"; id: string | null; positions: number[]; binding: string | null }
   | { at: "macro"; label: string | null; name: string; steps: string[]; pick: number | null }
@@ -429,7 +431,7 @@ const row = (name: string, value: string, onclick: () => void) => btn([el("span"
 
 const views: Record<Screen["at"], () => Child[]> = {
   home() {
-    if (!info.permission) return [top("ZMK Keyboard", "aerogu"), div("card", p("キーボードとつなぐために、「付近のデバイス」の許可が必要です。"), btn("許可する", () => AeroguApp.askPermission(), "wide primary"))];
+    if (!info.permission) return [top("ZMK Keyboard", "aerogu Studio"), div("card", p("キーボードとつなぐために、「付近のデバイス」の許可が必要です。"), btn("許可する", () => AeroguApp.askPermission(), "wide primary"))];
     if (!info.address) return views.devices();
     const time = Math.max(0, ...info.slots.map((x) => x.timeMs));
     const fresh = info.slots.some((x) => x.fresh);
@@ -438,7 +440,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const sleepMinutes = project?.get("sleep");
     const status = s.reading && !time ? chip("読み取り中") : fresh ? chip("接続中", "ok") : chip("未接続");
     return [
-      top("ZMK Keyboard", "キーボード"),
+      top("aerogu Studio", "キーボード"),
       s.notice && p(s.notice, "notice"),
       s.good && p(s.good, "notice good"),
       s.error && p(s.error, "notice bad"),
@@ -461,6 +463,7 @@ const views: Record<Screen["at"], () => Child[]> = {
         info.target && row("GitHubから読み込み直す", info.target.repo.split("/")[1], () => void reload()),
         info.hasToken && row("アクセスキー", "登録済み", () => go({ at: "token" })),
         info.permission && row("ペアリングをすべて消す", "", () => go({ at: "pairings" })),
+        row("画面の明るさ", THEMES.find(([t]) => t === info.theme)![1], () => go({ at: "theme" })),
         row("ウィジェットを追加", "", () => go({ at: "widget" })))),
     ];
   },
@@ -482,7 +485,7 @@ const views: Record<Screen["at"], () => Child[]> = {
       back({ at: "home" }, "GitHubとつなぐ"),
       div("card", label("STEPS"),
       el("ol", null, ["下のボタンでGitHubを開く（権限と「期限なし」は入力済み）", "Repository access で「All repositories」を選ぶ。あとから増えるキーボードにもそのまま使えます", "一番下の「Generate token」を押し、出てきた文字をコピーする", "ここに戻って貼り、「保存」を押す"].map((t) => el("li", null, t))),
-      btn("GitHubでアクセスキーを作る", () => AeroguApp.openUrl("https://github.com/settings/personal-access-tokens/new?name=aerogu+app&description=Keymap+edits+and+firmware+builds&expires_in=none&contents=write&actions=read")),
+      btn("GitHubでアクセスキーを作る", () => AeroguApp.openUrl("https://github.com/settings/personal-access-tokens/new?name=aerogu+Studio&description=Keymap+edits+and+firmware+builds&expires_in=none&contents=write&actions=read")),
       input,
       s.error && p(s.error, "notice bad"),
       btn("保存", () => {
@@ -664,6 +667,11 @@ const views: Record<Screen["at"], () => Child[]> = {
     !!s.pairings?.length && btn("すべて消す", confirmUnpair, "wide danger"),
     !!s.error && btn("もう一度読む", () => go({ at: "pairings" })),
   ],
+  theme: () => [
+    back({ at: "home" }, "画面の明るさ"),
+    p("アプリとウィジェットの両方に効きます。", "note"),
+    div("card", div("list", THEMES.map(([t, name]) => btn([el("span", { className: "names" }, name), t === info.theme ? chip("使用中", "ok") : el("span", null, "")], () => { info.theme = t; AeroguApp.setTheme(t); draw(); }, "row", { "aria-pressed": t === info.theme })))),
+  ],
   widget: () => [
     back({ at: "home" }, "ウィジェットを追加"),
     p("大きいほど、できることが増えます。置いたあとに大きさを変えると、中身も切り替わります。どの大きさも、残量を押すと更新します。", "note"),
@@ -746,6 +754,8 @@ async function unpairAll() {
   s.pairings = null;
   draw();
 }
+
+const THEMES: [Theme, string][] = [["auto", "スマホの設定に合わせる"], ["light", "ライト"], ["dark", "ダーク"]];
 
 /** The sizes of BatteryWidget.kt. */
 const WIDGETS = [

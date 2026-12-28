@@ -42,8 +42,34 @@ class FaceModel(
     val versions: List<String>, val logs: List<List<Sample>>, val nowMs: Long
 )
 
+/** Colors of the panel: white armor by day, gunmetal by night. */
+class FacePalette(night: Boolean) {
+    private val pick = { light: String, dark: String -> Color.parseColor(if (night) dark else light) }
+    val plateHigh = pick("#FFFFFF", "#3A4149")
+    val plateLow = pick("#CCD3DA", "#20242A")
+    val edge = pick("#7F8A95", "#0B0D0F")
+    val rim = pick("#FFFFFF", "#5B6570")
+    val bolt = pick("#9AA5B0", "#8A95A0")
+    val screen = pick("#E6EBEF", "#0C1013")
+    val screenRim = pick("#AAB4BE", "#3F4852")
+    val text = pick("#1A2025", "#EEF3F7")
+    val sub = pick("#57626D", "#97A3AF")
+    val dim = pick("#98A3AE", "#5D6873")
+    val on = pick("#0FA06C", "#6CF0B4")
+    val off = pick("#CBD3DA", "#1F282D")
+    val low = pick("#D3352A", "#FF5B4C")
+    val lowInk = pick("#FFFFFF", "#1B1400")
+    val amber = pick("#F6B22D", "#F6B22D")
+    val amberInk = pick("#1B1400", "#1B1400")
+    val letter = pick("#8A5F00", "#F6B22D")
+    val keyHigh = pick("#FFFFFF", "#4B545E")
+    val keyLow = pick("#D9DFE5", "#2C323A")
+    val keyRim = pick("#FFFFFF", "#6D7883")
+}
+
 /** Draws the widget as an armored panel. All sizes are in dp. */
-class WidgetFace(context: Context) {
+class WidgetFace(context: Context, night: Boolean) {
+    private val c = FacePalette(night)
     private val semi = context.resources.getFont(R.font.chakra_petch_600)
     private val bold = context.resources.getFont(R.font.chakra_petch_700)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -67,7 +93,7 @@ class WidgetFace(context: Context) {
                 unit(m, 0, PAD, 8f, w / 2 - 3, h - 17, bar = 6f, letter = true)
                 unit(m, 1, w / 2 + 3, 8f, w - PAD, h - 17, bar = 6f, letter = true)
                 hazard(PAD + 4, h - 12, PAD + 34, h - 7)
-                text(m.status, w - PAD - 9, h - 6, 9.5f, SUB, Paint.Align.RIGHT)
+                text(m.status, w - PAD - 9, h - 6, 9.5f, c.sub, Paint.Align.RIGHT)
             }
             FaceKind.ROW -> {
                 val x = w - 118
@@ -75,15 +101,15 @@ class WidgetFace(context: Context) {
                 unit(m, 0, PAD, 8f, mid - 3, h - 8, bar = 7f)
                 unit(m, 1, mid + 3, 8f, x - 6, h - 8, bar = 7f)
                 buttons(buttons, x, 8f, w - PAD, 8 + min(38f, h - 30), 5f)
-                text(m.status, w - PAD - 10, h - 9, 9.5f, SUB, Paint.Align.RIGHT)
+                text(m.status, w - PAD - 10, h - 9, 9.5f, c.sub, Paint.Align.RIGHT)
             }
             else -> {
                 val top = h - PAD - BUTTON
                 val wide = kind == FaceKind.WIDE || kind == FaceKind.LARGE
                 buttons(buttons, if (wide) PAD + 10 else PAD, top, w - PAD, h - PAD, 6f)
                 if (wide) {
-                    val name = text(m.title, 20f, 21f, 12.5f, TEXT, strong = true)
-                    val status = text(m.status, w - 20, 20.5f, 10f, SUB, Paint.Align.RIGHT)
+                    val name = text(m.title, 20f, 21f, 12.5f, c.text, strong = true)
+                    val status = text(m.status, w - 20, 20.5f, 10f, c.sub, Paint.Align.RIGHT)
                     hazard(28 + name, 12f, w - 28 - status, 19f)
                     bolt(11f, h - 11)
                     bolt(w - 11, 11f)
@@ -101,7 +127,7 @@ class WidgetFace(context: Context) {
                         unit(m, 1, w / 2 + 3, PAD, w - PAD, bottom, bar = 8f)
                     }
                     hazard(PAD + 4, top - 14, PAD + 38, top - 8)
-                    text(m.status, w - PAD - 6, top - 7, 10f, SUB, Paint.Align.RIGHT)
+                    text(m.status, w - PAD - 6, top - 7, 10f, c.sub, Paint.Align.RIGHT)
                 }
             }
         }
@@ -168,8 +194,8 @@ class WidgetFace(context: Context) {
         val big = min(w, h) > 100
         val a = if (big) 16f else 10f
         val b = if (big) 5f else 4f
-        poly(cut(1f, 1f, w - 1, h - 1, a, b), stroke = EDGE, width = 2f, shader = fade(0f, h, PLATE_HIGH, PLATE_LOW))
-        poly(cut(2.5f, 2.5f, w - 2.5f, h - 2.5f, a - .6f, b - .6f), stroke = RIM)
+        poly(cut(1f, 1f, w - 1, h - 1, a, b), stroke = c.edge, width = 2f, shader = fade(0f, h, c.plateHigh, c.plateLow))
+        poly(cut(2.5f, 2.5f, w - 2.5f, h - 2.5f, a - .6f, b - .6f), stroke = c.rim)
     }
 
     private fun bolt(x: Float, y: Float) {
@@ -177,15 +203,15 @@ class WidgetFace(context: Context) {
         poly((0..5).map {
             val angle = it * PI.toFloat() / 3 + .4f
             x + r * cos(angle) to y + r * sin(angle)
-        }, fill = BOLT, stroke = EDGE)
-        line(x - r * .55f, y - r * .3f, x + r * .55f, y + r * .3f, EDGE, 1.1f)
+        }, fill = c.bolt, stroke = c.edge)
+        line(x - r * .55f, y - r * .3f, x + r * .55f, y + r * .3f, c.edge, 1.1f)
     }
 
     private fun hazard(x: Float, y: Float, x2: Float, y2: Float) {
         val lean = (y2 - y) * .6f
         var q = x
         while (q + 5 <= x2) {
-            poly(listOf(q + lean to y, q + 5 + lean to y, q + 5 to y2, q to y2), fill = AMBER)
+            poly(listOf(q + lean to y, q + 5 + lean to y, q + 5 to y2, q to y2), fill = c.amber)
             q += 10
         }
     }
@@ -197,13 +223,13 @@ class WidgetFace(context: Context) {
         val lean = height * .45f
         val percent = if (slot.unstable) 0 else slot.percent ?: 0
         val lit = max(if (percent > 0) 1 else 0, (percent / 100f * n).roundToInt())
-        val on = if (slot.low) LOW else if (slot.fresh) ON else DIM
+        val on = if (slot.low) c.low else if (slot.fresh) c.on else c.dim
         for (i in 0 until n) {
             val a = x + i * pitch
             val b = a + pitch - 2
             poly(
                 listOf(a + lean to y, min(b + lean, x2 + lean - 2) to y, b to y + height, a to y + height),
-                fill = if (i < lit) on else OFF
+                fill = if (i < lit) on else c.off
             )
         }
     }
@@ -215,22 +241,22 @@ class WidgetFace(context: Context) {
         if (percent == null) {
             val word = slot.unstable
             text(
-                if (word) "不安定" else "--", x, base, if (word) min(size * .5f, 16f) else size, SUB,
+                if (word) "不安定" else "--", x, base, if (word) min(size * .5f, 16f) else size, c.sub,
                 if (center) Paint.Align.CENTER else Paint.Align.LEFT, strong = true
             )
             return
         }
         val digits = measure("$percent", size, true)
         val start = if (center) x - (digits + 2 + measure("%", size / 2, true)) / 2 else x
-        text("$percent", start, base, size, if (slot.low) LOW else if (slot.fresh) TEXT else SUB, strong = true)
-        text("%", start + digits + 2, base, size / 2, if (slot.low) LOW else SUB, strong = true)
+        text("$percent", start, base, size, if (slot.low) c.low else if (slot.fresh) c.text else c.sub, strong = true)
+        text("%", start + digits + 2, base, size / 2, if (slot.low) c.low else c.sub, strong = true)
     }
 
     private fun mini(slot: Slot, w: Float, y: Float, y2: Float) {
-        poly(cut(7f, y, w - 7, y2, 5f, 2f), fill = SCREEN, stroke = SCREEN_RIM)
+        poly(cut(7f, y, w - 7, y2, 5f, 2f), fill = c.screen, stroke = c.screenRim)
         val size = min(min((y2 - y) * .62f, (w - 14) / 3.1f), 24f)
         val base = (y + y2) / 2 + size * .18f
-        text(slot.label, 12f, base, size * .62f, if (slot.low) LOW else AMBER, strong = true)
+        text(slot.label, 12f, base, size * .62f, if (slot.low) c.low else c.letter, strong = true)
         number(slot, w / 2 + 5, base, size, center = true)
         gauge(slot, 12f, y2 - 6, w - 13, 3f)
     }
@@ -240,16 +266,16 @@ class WidgetFace(context: Context) {
         bar: Float, letter: Boolean = false, version: Boolean = false, graph: Boolean = false
     ) {
         val slot = m.units[index]
-        poly(cut(x, y, x2, y2, 8f, 3f), fill = SCREEN, stroke = SCREEN_RIM)
+        poly(cut(x, y, x2, y2, 8f, 3f), fill = c.screen, stroke = c.screenRim)
         val name = if (letter) slot.label else when (slot.label) { "L" -> "LEFT"; "R" -> "RIGHT"; else -> slot.label }
         val tag = measure(name, 10f, true) + if (letter) 11 else 16
         poly(
             listOf(x + 8 to y, x + 8 + tag to y, x + tag + 2 to y + 14, x to y + 14, x to y + 8),
-            fill = if (slot.low) LOW else AMBER
+            fill = if (slot.low) c.low else c.amber
         )
-        text(name, x + 8, y + 11, 10f, AMBER_INK, strong = true)
+        text(name, x + 8, y + 11, 10f, if (slot.low) c.lowInk else c.amberInk, strong = true)
         if (version && m.versions[index].isNotEmpty()) {
-            text("FW ${m.versions[index]}", x2 - 8, y + 12, 9.5f, SUB, Paint.Align.RIGHT)
+            text("FW ${m.versions[index]}", x2 - 8, y + 12, 9.5f, c.sub, Paint.Align.RIGHT)
         }
         val graphHeight = if (graph) max(30f, (y2 - y) * .42f) else 0f
         val gaugeTop = y2 - 8 - bar - if (graph) graphHeight + 8 else 0f
@@ -267,16 +293,16 @@ class WidgetFace(context: Context) {
         for (part in listOf(0f, .5f, 1f)) {
             var q = x
             while (q < x2) {
-                line(q, y + height * part, q + 2, y + height * part, SCREEN_RIM)
+                line(q, y + height * part, q + 2, y + height * part, c.screenRim)
                 q += 5
             }
         }
         for (day in 1..6) {
             val q = x + (x2 - x) * day / 7
-            line(q, y + height - 3, q, y + height, SUB)
+            line(q, y + height - 3, q, y + height, c.sub)
         }
         if (samples.size < 2) {
-            text("記録中", (x + x2) / 2, y + height * .3f + 3, 10f, SUB, Paint.Align.CENTER)
+            text("記録中", (x + x2) / 2, y + height * .3f + 3, 10f, c.sub, Paint.Align.CENTER)
         }
         val path = Path()
         var last: Sample? = null
@@ -288,7 +314,7 @@ class WidgetFace(context: Context) {
             path.lineTo(px, py) // a lone sample stays visible as a dot
             last = s
         }
-        pen(ON, 1.8f)
+        pen(c.on, 1.8f)
         paint.strokeCap = Paint.Cap.ROUND
         paint.strokeJoin = Paint.Join.ROUND
         canvas.drawPath(path, paint)
@@ -302,15 +328,15 @@ class WidgetFace(context: Context) {
             val a = x + i * (width + gap)
             val e = a + width
             poly(
-                cut(a, y, e, y2, 7f, 2f), fill = if (b.hot) AMBER else null, stroke = EDGE, width = 1.2f,
-                shader = if (b.hot) null else fade(y, y2, KEY_HIGH, KEY_LOW)
+                cut(a, y, e, y2, 7f, 2f), fill = if (b.hot) c.amber else null, stroke = c.edge, width = 1.2f,
+                shader = if (b.hot) null else fade(y, y2, c.keyHigh, c.keyLow)
             )
             if (!b.hot) {
-                line(a + 7, y + 1.5f, e - 3, y + 1.5f, KEY_RIM)
-                poly(listOf(e - 2 to y2 - 10, e - 2 to y2 - 7, e - 7 to y2 - 2, e - 10 to y2 - 2), fill = AMBER)
+                line(a + 7, y + 1.5f, e - 3, y + 1.5f, c.keyRim)
+                poly(listOf(e - 2 to y2 - 10, e - 2 to y2 - 7, e - 7 to y2 - 2, e - 10 to y2 - 2), fill = c.amber)
             }
             val size = min(12f, 12f * (width - 8) / measure(b.text, 12f, true))
-            text(b.text, (a + e) / 2, (y + y2) / 2 + size * .36f, size, if (b.hot) AMBER_INK else TEXT, Paint.Align.CENTER, strong = true)
+            text(b.text, (a + e) / 2, (y + y2) / 2 + size * .36f, size, if (b.hot) c.amberInk else c.text, Paint.Align.CENTER, strong = true)
         }
     }
 
@@ -318,24 +344,5 @@ class WidgetFace(context: Context) {
         const val PAD = 9f
         const val BUTTON = 34f
         const val GAP_MS = 12 * 60 * 60 * 1000L
-
-        val PLATE_HIGH = Color.parseColor("#3A4149")
-        val PLATE_LOW = Color.parseColor("#20242A")
-        val EDGE = Color.parseColor("#0B0D0F")
-        val RIM = Color.parseColor("#5B6570")
-        val BOLT = Color.parseColor("#8A95A0")
-        val SCREEN = Color.parseColor("#0C1013")
-        val SCREEN_RIM = Color.parseColor("#3F4852")
-        val TEXT = Color.parseColor("#EEF3F7")
-        val SUB = Color.parseColor("#97A3AF")
-        val DIM = Color.parseColor("#5D6873")
-        val ON = Color.parseColor("#6CF0B4")
-        val OFF = Color.parseColor("#1F282D")
-        val LOW = Color.parseColor("#FF5B4C")
-        val AMBER = Color.parseColor("#F6B22D")
-        val AMBER_INK = Color.parseColor("#1B1400")
-        val KEY_HIGH = Color.parseColor("#4B545E")
-        val KEY_LOW = Color.parseColor("#2C323A")
-        val KEY_RIM = Color.parseColor("#6D7883")
     }
 }

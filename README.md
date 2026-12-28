@@ -1,4 +1,4 @@
-# aerogu-battery-android
+# aerogu Studio
 
 ZMK分割キーボード（aerogu34など）用のAndroidアプリ。PCなしで次のことができる。
 
@@ -58,5 +58,7 @@ AGPL-3.0（[LICENSE](LICENSE)）
 画面の見た目と、USBシリアルの書き込み手順（`serialDfu`）は [4mplelab/zmk-feature-web-firmware-updater](https://github.com/4mplelab/zmk-feature-web-firmware-updater) から（MIT License、Copyright (c) 2024 The ZMK Contributors、2026 4mple Lab、2026 cormoran）。書き込み手順の元は adafruit-nrfutil（BSD-3-Clause）。
 
 ウィジェットは `WidgetFace.kt` が大きさに合わせて1枚の絵として描く。
+
+アイコンは、aerogu34のケース、カバー、キーキャップ、トラックボールの設計データを組み立てて描画したもの。リポジトリ名とアプリの内部名（`jp.aerogu.battery`）は、上書き更新のため最初の名前のまま。
 
 書体: Chakra Petch（ウィジェット）、Zen Kaku Gothic New、Roboto、Roboto Mono（SIL Open Font License 1.1）
