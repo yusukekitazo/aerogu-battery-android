@@ -18,6 +18,11 @@ class BatteryStore(context: Context) {
         get() = prefs.getBoolean("live", false)
         set(value) = prefs.edit().putBoolean("live", value).apply()
 
+    /** Minutes between two readings for the widgets when they are not in real time. */
+    var minutes: Int
+        get() = prefs.getInt("minutes", 15)
+        set(value) = prefs.edit().putInt("minutes", value).apply()
+
     val name: String? get() = prefs.getString("device_name", null)
     val slots: List<Slot> get() = BatteryState.decode(prefs.getString("slots", null))
 

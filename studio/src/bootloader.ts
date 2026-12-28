@@ -11,16 +11,34 @@ const request = (id: number, custom: number[]) =>
 type Call = (payload: number[], timeoutMs?: number) => Promise<Uint8Array | null>;
 
 /** Calls to one custom module: each gives the module's answer, or null without one. Undefined when the module is missing. */
-async function custom(transport: ByteTransport, module: string, timeoutMs: number): Promise<Call | undefined> {
+const custom = async (transport: ByteTransport, module: string, timeoutMs: number) => (await modules(transport, timeoutMs))(module);
+
+export interface Modules {
+  (module: string): Call | undefined;
+  /** Waits for a message the module sends by itself, until `pick` finds something in one. */
+  notice<T>(module: string, pick: (payload: Uint8Array) => T | undefined, timeoutMs: number): Promise<T | null>;
+}
+
+/** The same for several modules over one connection. */
+export async function modules(transport: ByteTransport, timeoutMs: number): Promise<Modules> {
   const subsystems = new Map<number, string>();
   const reader = transport.readable.getReader();
   const writer = transport.writable.getWriter();
   const answers = new Map<number, Uint8Array>();
+  const notices: { module?: string; payload: Uint8Array }[] = [];
   const feed = deframer((m) => {
     try {
       readSubsystems(m, subsystems);
       const reply = fields(m).find((f) => f.no === 1)?.bytes;
       if (reply) answers.set(fields(reply).find((f) => f.no === 1)?.value ?? 0, reply);
+      // Response.notification.custom.custom_notification
+      let note: Uint8Array | undefined = m;
+      for (const no of [2, 100, 1]) note = note && fields(note).find((f) => f.no === no)?.bytes;
+      const payload = note && fields(note).find((f) => f.no === 2)?.bytes;
+      if (payload) {
+        notices.push({ module: subsystems.get(fields(note!).find((f) => f.no === 1)?.value ?? 0), payload });
+        if (notices.length > 50) notices.shift();
+      }
     } catch { /* not for us */ }
   });
   // A read that ran into a timeout stays pending and serves the next call.
@@ -40,19 +58,30 @@ async function custom(transport: ByteTransport, module: string, timeoutMs: numbe
     return true;
   };
   await writer.write(request(1, bytesField(1, [])));
-  if (!(await until(() => subsystems.size > 0, timeoutMs))) return undefined;
-  const index = [...subsystems].find(([, name]) => name === module)?.[0];
-  if (index === undefined) return undefined;
+  await until(() => subsystems.size > 0, timeoutMs);
   let id = 1;
-  return async (payload, ms = timeoutMs) => {
-    const own = ++id;
-    await writer.write(request(own, bytesField(2, [...varintField(1, index), ...bytesField(2, payload)])));
-    await until(() => answers.has(own), ms);
-    // Response.custom.call.payload
-    let m = answers.get(own);
-    for (const no of [100, 2, 2]) m = m && fields(m).find((f) => f.no === no)?.bytes;
-    return m ?? null;
+  const call = (module: string): Call | undefined => {
+    const index = [...subsystems].find(([, name]) => name === module)?.[0];
+    return index === undefined ? undefined : async (payload, ms = timeoutMs) => {
+      const own = ++id;
+      await writer.write(request(own, bytesField(2, [...varintField(1, index), ...bytesField(2, payload)])));
+      await until(() => answers.has(own), ms);
+      // Response.custom.call.payload
+      let m = answers.get(own);
+      answers.delete(own);
+      for (const no of [100, 2, 2]) m = m && fields(m).find((f) => f.no === no)?.bytes;
+      return m ?? null;
+    };
   };
+  const notice = async <T>(module: string, pick: (payload: Uint8Array) => T | undefined, ms: number): Promise<T | null> => {
+    let found: T | undefined;
+    await until(() => {
+      for (const n of notices) if (n.module === module && found === undefined) found = pick(n.payload);
+      return found !== undefined;
+    }, ms);
+    return found ?? null;
+  };
+  return Object.assign(call, { notice });
 }
 
 /** Resolves true once the request was delivered, false when the keyboard lacks the module. */
@@ -88,6 +117,46 @@ export async function readPairings(transport: ByteTransport, timeoutMs = 8000): 
   };
 }
 
+/** One connection of the keyboard. In the order of the settings: USB, then BT_SEL 0 to 4. */
+export interface Host { os: string; paired: boolean; connected: boolean; active: boolean; address: string; name: string }
+const OS = ["", "", "Windows", "Mac", "Linux", "iPhone・iPad", "Android"];
+
+export const readHosts = async (transport: ByteTransport, timeoutMs = 8000): Promise<Host[] | null> => (await readConnections(transport, timeoutMs))?.list ?? null;
+
+/** `usbFirst`: types over USB while both are connected; null when it cannot tell. Null when the firmware can tell nothing. Reads only. */
+export async function readConnections(transport: ByteTransport, timeoutMs = 8000): Promise<{ list: Host[]; usbFirst: boolean | null } | null> {
+  const module = await modules(transport, timeoutMs), get = bytesField(1, []);
+  const part = (m: Uint8Array | null | undefined, no: number) => m && fields(m).find((f) => f.no === no)?.bytes;
+  const slots = part(await module("cormoran_ble")?.(get), 2);
+  const state = part(await module("cormoran__os_detection")?.(get), 2);
+  if (!slots && !state) return null;
+  const num = (m: Uint8Array | null | undefined, no: number) => (m ? fields(m).find((f) => f.no === no)?.value ?? 0 : 0);
+  const text = (m: Uint8Array | undefined, no: number) => new TextDecoder().decode(m && fields(m).find((f) => f.no === no)?.bytes);
+  const list = (m: Uint8Array | null | undefined, no: number) => (m ? fields(m).filter((f) => f.no === no).map((f) => f.bytes!) : []);
+  const usb = part(state, 1), first = part(await module("cormoran_ble")?.(bytesField(8, [])), 9);
+  const hosts = Array.from({ length: 6 }, (_, i) => {
+    if (!i) return { os: num(usb, 1) ? OS[num(usb, 2)] ?? "" : "", paired: false, connected: !!num(usb, 1), active: false, address: "", name: "" };
+    const slot = list(slots, 1).find((b) => num(b, 1) === i - 1), seen = list(state, 2).find((b) => num(b, 1) === i - 1);
+    const paired = slot ? !num(slot, 5) : !!num(seen, 2);
+    return {
+      os: paired ? OS[num(seen, 6) || num(seen, 4)] ?? "" : "", paired, connected: paired && !!(num(slot, 4) || num(seen, 3)),
+      active: slot ? !!num(slot, 6) : !!state && num(state, 3) === i - 1, address: paired ? text(slot, 3) : "", name: text(slot, 2),
+    };
+  });
+  return { list: hosts, usbFirst: first ? !num(first, 1) : null };
+}
+
+/**
+ * The same as pressing BT_SEL, or the key for USB or Bluetooth first. The keyboard
+ * remembers both. True when done, null when its firmware cannot do it this way.
+ */
+const press = async (transport: ByteTransport, request: number[], answer: number): Promise<boolean | null> => {
+  const reply = await (await custom(transport, "cormoran_ble", 8000))?.(request);
+  const done = reply && fields(reply).find((f) => f.no === answer)?.bytes;
+  return done ? !!fields(done).find((f) => f.no === 1)?.value : null;
+};
+export const selectHost = (transport: ByteTransport, profile: number) => press(transport, bytesField(3, profile ? varintField(1, profile) : []), 4);
+export const preferUsb = (transport: ByteTransport, usb: boolean) => press(transport, bytesField(7, usb ? [] : varintField(1, 1)), 8);
 export interface Build { /** Version of the keyboard's repository, usually a short commit. */ version: string; time: string }
 
 /** The firmware running on the half the phone is connected to; null when it cannot tell. */

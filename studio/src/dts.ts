@@ -104,3 +104,9 @@ export function setProp(s: string, node: Node, name: string, text: string): stri
   const indent = last ? indentAt(s, last.start) : indentAt(s, node.start) + "    ";
   return splice(s, at, at, `\n${indent}${name} = ${text};`);
 }
+
+/** Removes a property together with its line. */
+export function dropProp(s: string, node: Node, name: string): string {
+  const p = prop(node, name);
+  return p ? removeNode(s, { ...node, start: p.start, end: p.end }) : s;
+}

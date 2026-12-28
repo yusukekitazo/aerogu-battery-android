@@ -44,7 +44,8 @@ class Flasher(
                 val id = volume.uuid ?: continue
                 if (id in refused) continue
                 val root = granted(id) ?: request(volume) ?: run { refused += id; null } ?: continue
-                if (!isBootloader(root)) continue
+                val info = boardInfo(root) ?: continue
+                Uf2.boardProblem(info, data)?.let { throw IOException(it) }
                 progress("書き込んでいます… ケーブルを抜かないでください")
                 return write(root, file.name, data)
             }
@@ -78,8 +79,8 @@ class Flasher(
         return uri
     }
 
-    /** Every UF2 bootloader has INFO_UF2.TXT; an ordinary USB stick does not. */
-    private fun isBootloader(root: Uri): Boolean {
+    /** Every UF2 bootloader has INFO_UF2.TXT; an ordinary USB stick does not (null). */
+    private fun boardInfo(root: Uri): String? {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(root, treeId(root))
         val columns = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -89,13 +90,12 @@ class Flasher(
             val id = activity.contentResolver.query(children, columns, null, null, null)?.use { c ->
                 generateSequence { if (c.moveToNext()) c.getString(0) to c.getString(1) else null }
                     .firstOrNull { it.second.equals("INFO_UF2.TXT", ignoreCase = true) }?.first
-            } ?: return false
-            val info = activity.contentResolver
+            } ?: return null
+            activity.contentResolver
                 .openInputStream(DocumentsContract.buildDocumentUriUsingTree(root, id))
-                ?.use { it.readBytes().toString(Charsets.US_ASCII) }.orEmpty()
-            info.contains("nRF52840", ignoreCase = true) || info.contains("XIAO", ignoreCase = true)
+                ?.use { it.readBytes().toString(Charsets.US_ASCII) }
         } catch (e: Exception) {
-            false // Not readable yet or already unplugged: look again.
+            null // Not readable yet or already unplugged: look again.
         }
     }
 
@@ -105,11 +105,13 @@ class Flasher(
             activity.contentResolver, folder, "application/octet-stream", name
         ) ?: throw IOException("ドライブに書き込めません")
         var sent = 0
+        var last = false
         try {
             activity.contentResolver.openFileDescriptor(target, "w")!!.use { descriptor ->
                 val out = java.io.FileOutputStream(descriptor.fileDescriptor)
                 while (sent < data.size) {
                     val n = minOf(16 * 1024, data.size - sent)
+                    last = sent + n == data.size
                     out.write(data, sent, n)
                     sent += n
                     progress("書き込んでいます… ${sent * 100L / data.size}%")
@@ -118,8 +120,9 @@ class Flasher(
             }
         } catch (e: Exception) {
             // The keyboard restarts as soon as it has every block, which makes
-            // the drive vanish while Android is still finishing the file.
-            if (sent < data.size) throw IOException("書き込みが途中で止まりました。もう一度やり直してください。", e)
+            // the drive vanish while Android is still finishing the file, or even while the
+            // last piece is on its way. Whether it did restart is seen below.
+            if (!last) throw IOException("書き込みが途中で止まりました。もう一度やり直してください。", e)
         }
         progress("キーボードの再起動を待っています…")
         val end = SystemClock.elapsedRealtime() + 40_000

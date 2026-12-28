@@ -38,7 +38,7 @@ class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private var resumed = false
     @Volatile private var opening: String? = null
-    private val picked = LinkedBlockingQueue<Uri>()
+    private val picked = LinkedBlockingQueue<List<Uri>>()
     private val usb by lazy { UsbLink(applicationContext) }
     private val firmware by lazy { File(filesDir, "firmware") }
     private val flasher by lazy {
@@ -135,7 +135,10 @@ class MainActivity : Activity() {
     @Deprecated("The framework offers no replacement without androidx")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val uri = if (resultCode == RESULT_OK) data?.data ?: Uri.EMPTY else Uri.EMPTY
-        if (requestCode == REQUEST_FILE) picked.offer(uri)
+        if (requestCode == REQUEST_FILE) {
+            val many = data?.clipData?.let { clip -> (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri } }
+            picked.offer(if (resultCode == RESULT_OK && !many.isNullOrEmpty()) many else listOf(uri))
+        }
         if (requestCode != REQUEST_DRIVE) return
         Thread { flasher.answer(uri) }.start()
     }
@@ -201,6 +204,7 @@ class MainActivity : Activity() {
         "pickFile" -> pickFile()
         "usbList" -> JSONObject().put("devices", usb.list())
         "usbOpen" -> usb.open(argument.getString("name"))
+        "usbTouch" -> usb.touch(argument.getString("name"))
         "usbWrite" -> usb.write(Base64.decode(argument.getString("data"), Base64.DEFAULT))
         "usbRead" -> usb.read(argument.getInt("timeout"))
         "usbClose" -> JSONObject().also { usb.close() }
@@ -217,40 +221,51 @@ class MainActivity : Activity() {
         firmware.listFiles().orEmpty().firstOrNull { it.name == name }
             ?: throw java.io.IOException("FWのファイルがありません。はじめからやり直してください")
 
-    /** Copies a file of the user's choice next to the downloaded ones. */
+    /** Copies one or both halves' files of the user's choice to where the downloaded ones go. */
     private fun pickFile(): JSONObject {
         picked.clear()
         main.post {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_FILE)
         }
-        val uri = picked.poll(10, TimeUnit.MINUTES) ?: Uri.EMPTY
-        if (uri == Uri.EMPTY) return JSONObject()
+        val uris = picked.poll(10, TimeUnit.MINUTES).orEmpty().filter { it != Uri.EMPTY }
+        if (uris.isEmpty()) return JSONObject()
         return try {
-            val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { if (it.moveToFirst()) it.getString(0) else null }
-                ?.replace(Regex("[/\\\\]"), "_") ?: "firmware.uf2"
-            val out = java.io.ByteArrayOutputStream()
-            contentResolver.openInputStream(uri)!!.use { input ->
-                val part = ByteArray(64 * 1024)
-                while (true) {
-                    val n = input.read(part)
-                    if (n < 0) break
-                    out.write(part, 0, n)
-                    if (out.size() > MAX_FILE) throw java.io.IOException("ファイルが大きすぎます")
-                }
+            if (uris.size > 2) throw java.io.IOException("一度に選べるのは、左右の2つまでです")
+            val files = LinkedHashMap<String, ByteArray>()
+            for (uri in uris) {
+                val (name, data) = readUf2(uri)
+                if (files.put(name, data) != null) throw java.io.IOException("同じ名前のファイルが2つあります")
             }
-            val data = out.toByteArray()
-            Uf2.check(data)?.let { throw java.io.IOException(it) }
             firmware.deleteRecursively()
             firmware.mkdirs()
-            File(firmware, name).writeBytes(data)
-            JSONObject().put("name", name).put("size", data.size)
+            for ((name, data) in files) File(firmware, name).writeBytes(data)
+            JSONObject().put("files", JSONArray(files.map { JSONObject().put("name", it.key).put("size", it.value.size) }))
         } catch (e: Exception) {
             JSONObject().put("error", (e as? java.io.IOException)?.message ?: "ファイルを読めません")
         }
+    }
+
+    private fun readUf2(uri: Uri): Pair<String, ByteArray> {
+        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            ?.replace(Regex("[/\\\\]"), "_") ?: "firmware.uf2"
+        val out = java.io.ByteArrayOutputStream()
+        contentResolver.openInputStream(uri)!!.use { input ->
+            val part = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(part)
+                if (n < 0) break
+                out.write(part, 0, n)
+                if (out.size() > MAX_FILE) throw java.io.IOException("ファイルが大きすぎます")
+            }
+        }
+        val data = out.toByteArray()
+        Uf2.check(data)?.let { throw java.io.IOException("$name: $it") }
+        return name to data
     }
 
     private fun readBattery(done: (JSONObject) -> Unit) {
@@ -265,7 +280,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun info(): String = JSONObject()
             .put("theme", store.theme)
-            .put("live", store.live)
+            .put("live", store.live).put("minutes", store.minutes)
             .put("dark", BundledWeb.isDark(this@MainActivity))
             .put("open", opening ?: JSONObject.NULL).also { opening = null }
             .put("permission", BatteryReader.hasPermission(this@MainActivity))
@@ -279,6 +294,7 @@ class MainActivity : Activity() {
             .put("job", parsed(store.load("work")))
             .put("project", parsed(store.load("project")))
             .put("versions", parsed(store.load("versions")))
+            .put("hosts", parsed(store.load("hosts")))
             .toString()
 
         @JavascriptInterface
@@ -302,10 +318,14 @@ class MainActivity : Activity() {
             }
         }
 
+        /** How often the widgets get new values: minutes, or 0 for real time. */
         @JavascriptInterface
-        fun setLive(on: Boolean) {
+        fun setWidgetTime(minutes: Int) {
+            val on = minutes == 0
             store.live = on
+            if (minutes in BatteryJob.CHOICES) store.minutes = minutes
             main.post {
+                BatteryJob.schedule(this@MainActivity)
                 // Without this permission it works all the same, only the notification stays hidden.
                 if (on && Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -314,10 +334,19 @@ class MainActivity : Activity() {
             }
         }
 
+        /** Only what the user asked to copy: the report of the diagnosis screen. */
+        @JavascriptInterface
+        fun copy(text: String) {
+            main.post {
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("aerogu Studio", text))
+            }
+        }
+
         /** Work is kept per keyboard; "null" clears it. */
         @JavascriptInterface
         fun save(address: String, key: String, json: String) {
-            val name = mapOf("target" to "target", "job" to "work", "project" to "project", "versions" to "versions", "widget" to "widget")[key]
+            val name = mapOf("target" to "target", "job" to "work", "project" to "project", "versions" to "versions", "widget" to "widget", "hosts" to "hosts")[key]
                 ?: return
             store.save(address, name, json.takeIf { it != "null" })
             if (key == "widget") main.post { BatteryWidget.render(this@MainActivity) }

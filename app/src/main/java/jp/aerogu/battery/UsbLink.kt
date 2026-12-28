@@ -76,6 +76,25 @@ class UsbLink(private val app: Context) {
         return JSONObject().put("id", opened.serial.orEmpty())
     }
 
+    /**
+     * The "1200 baud touch": firmware with that feature restarts into its bootloader.
+     * zmk-feature-cdc-acm-bootloader-trigger looks at the port every 100 ms and wants to
+     * see it open at 1200 baud, then closed; both states last long enough for that here.
+     */
+    fun touch(deviceName: String): JSONObject {
+        val opened = open(deviceName)
+        val c = connection
+        val p = port
+        if (opened.has("error") || c == null || p == null) return opened
+        val line = byteArrayOf(0xB0.toByte(), 0x04, 0, 0, 0, 0, 8)
+        c.controlTransfer(0x21, 0x20, 0, p.control.id, line, line.size, 1000)
+        Thread.sleep(300)
+        c.controlTransfer(0x21, 0x22, 0, p.control.id, null, 0, 1000)
+        Thread.sleep(300)
+        close()
+        return JSONObject()
+    }
+
     fun write(bytes: ByteArray): JSONObject {
         val c = connection
         val p = port

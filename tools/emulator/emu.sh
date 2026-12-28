@@ -39,11 +39,15 @@ adb shell input swipe 540 1800 540 200 300; sleep 1; adb shell input swipe 540 1
 for t in 4×3 4×2 4×1 2×3 2×2 2×1 1×1; do python3 tap.py "$t.*"; sleep 4; [ $t = 4×3 ] && shot pin 1; python3 tap.py '(add|追加)( to home screen)?'; sleep 4; done
 adb shell input keyevent HOME; shot home 4; adb shell input swipe 100 1200 900 1200 200; shot pageA 3; adb shell input swipe 900 1200 100 1200 200; sleep 2
 adb shell cmd uimode night yes; shot night 4
-python3 tap.py '反映 1'; shot openfw 5; adb shell input keyevent HOME; sleep 2
-adb shell input swipe 540 1700 540 300 150; shot drawer 4; adb shell input keyevent HOME; sleep 1
+adb shell cmd uimode night no; adb shell input keyevent HOME
+svc() { echo "SVC $1: $(adb shell dumpsys activity services $P | grep -E 'ServiceRecord|isForeground|foregroundServiceType|types=' | tr -s ' ' | tr '\n' ';' | cut -c1-300)"; }
+svc off
 adb shell am start -n $P/.MainActivity > /dev/null; sleep 2; python3 tap.py ホーム; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1
-python3 tap.py '画面の明るさ.*'; sleep 1; python3 tap.py 'ライト'; shot themelight 2; adb shell input keyevent HOME; sleep 2; shot fl0 1; adb shell input swipe 950 1000 100 1000 200; shot forcedlight 3; adb shell input swipe 950 1000 100 1000 200; shot fl2 3
-adb shell dumpsys jobscheduler | grep -A2 "$P/.BatteryJob" | head -6
-adb shell cmd jobscheduler run -f $P 1; shot home2 6
-adb logcat -d | grep -E "AndroidRuntime|FATAL|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|AppWidgetHostView|InflateException|RemoteViews" | head -40
+python3 tap.py 'ウィジェットの残量.*'; shot live 2; python3 tap.py 'リアルタイム ?(使用中)?'; shot ask 3; python3 tap.py 'Allow|許可'; shot liveon 2; svc on
+adb shell cmd statusbar expand-notifications; shot notes 3; adb shell cmd statusbar collapse; adb shell input keyevent HOME; sleep 5; svc home
+adb shell dumpsys notification --noredact | grep -A12 "pkg=$P" | grep -E 'channel|title|text|flags' | head
+sleep 65; svc "after a minute without a keyboard"
+adb shell am start -n $P/.MainActivity > /dev/null; sleep 4; svc "app opened again"
+python3 tap.py 'ウィジェットの残量.*'; sleep 1; python3 tap.py '15分ごと.*'; sleep 2; svc "turned off"
+adb logcat -d | grep -E "AndroidRuntime|FATAL|ForegroundService|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|AppWidgetHostView|InflateException|RemoteViews" | head -40
 adb emu kill

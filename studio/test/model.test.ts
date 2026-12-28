@@ -20,7 +20,7 @@ const plain = (p: Project) => p.changes((n) => `#${n}`, (b) => b);
 for (const name of names) {
   test(`${name}: reads everything and changes nothing by itself`, () => {
     const p = load(name);
-    for (const [path, text] of Object.entries(p.base)) if (!path.endsWith(".conf")) for (const n of walk(parse(text))) assert.ok(n.close >= n.open);
+    for (const [path, text] of Object.entries(p.base)) if (/\.(keymap|overlay|dtsi)$/.test(path)) for (const n of walk(parse(text))) assert.ok(n.close >= n.open);
     const count = p.layers()[0].bindings.length;
     assert.equal(p.keys(count).length, count);
     assert.ok(p.keys(count).some((k) => k.x > 5));
@@ -124,4 +124,77 @@ test("key places come from the keymap's .json when the shield has none", () => {
   assert.deepEqual([keys.length, keys[5].x, keys[5].y], [n, 8, 1]);
   assert.equal(new Project({ "config/moNa2.keymap": keymap, "config/moNa2.json": "{" }, "config/moNa2.keymap").keys(n).length, n);
   assert.deepEqual(projectPaths(["config/moNa2.keymap", "config/moNa2.json", "config/other.json"], "config/moNa2.keymap"), ["config/moNa2.keymap", "config/moNa2.json"]);
+});
+
+for (const name of ["aerogu34", "aerogu38", "aerogu_cs", "mona2"]) test(`${name}: double taps, hold timing, combo timing`, () => {
+  const p = load(name), text = p.files[p.keymapPath], taps = p.tapDances(), holds = p.holdTaps();
+  const id = p.setTapDance(null, ["&kp A", "&mt LEFT_CONTROL ESCAPE"], 180);
+  assert.deepEqual(p.tapDances().filter((t) => t.label === id), [{ label: id, steps: ["&kp A", "&mt LEFT_CONTROL ESCAPE"], term: 180 }]);
+  assert.equal(p.setTapDance(null, ["&kp A", "&mt LEFT_CONTROL ESCAPE"], 180), id, "the same one is not made twice");
+  assert.ok(p.customBehaviors().includes(id));
+  p.setKey(0, 0, `&${id}`);
+  assert.throws(() => p.removeTapDance(id));
+  assert.throws(() => p.setTapDance(id, ["&kp A", `&${id}`], 180));
+  assert.throws(() => p.setTapDance(id, ["&kp A"], 180));
+  assert.throws(() => p.setTapDance(id, ["&kp A", "&kp B>; evil = <1"], 180));
+  p.setTapDance(id, ["&kp A", "&kp B", "&kp C"], 250);
+  assert.deepEqual(p.tapDances().find((t) => t.label === id), { label: id, steps: ["&kp A", "&kp B", "&kp C"], term: 250 });
+  p.setKey(0, 0, load(name).layers()[0].bindings[0]);
+  p.removeTapDance(id);
+  assert.deepEqual(p.tapDances(), taps);
+
+  for (const h of holds) {
+    const t = { term: 170, quick: 120, idle: 90, flavor: "balanced" };
+    p.setHoldTap(h.label, t);
+    assert.deepEqual(p.holdTaps(), holds.map((x) => (x.label === h.label ? { ...x, ...t } : x)));
+    p.setHoldTap(h.label, h);
+    assert.deepEqual(p.holdTaps(), holds);
+  }
+  assert.throws(() => p.setHoldTap("mt", { term: 170, quick: 0, idle: 0, flavor: 'x"; evil' }));
+  assert.throws(() => p.setHoldTap("mt", { term: 1.5, quick: 0, idle: 0, flavor: "balanced" }));
+
+  for (const c of p.combos()) {
+    const was = p.comboTiming(c.id), t = { timeout: 70, idle: 40, layers: [0, 1] };
+    p.setComboTiming(c.id, t);
+    assert.deepEqual(p.comboTiming(c.id), t);
+    p.setComboTiming(c.id, was);
+    assert.deepEqual(p.comboTiming(c.id), was);
+  }
+  assert.deepEqual(p.changes(String, (b) => b), []);
+  if (!text.includes("&mt {")) assert.ok(!p.files[p.keymapPath].includes("&mt {"), "an override that says nothing new is taken out");
+  p.layers();
+});
+
+test("aerogu34: what is there is read, and every change is told", () => {
+  const p = load("aerogu34");
+  assert.deepEqual(p.tapDances().find((t) => t.label === "td_q_esc"), { label: "td_q_esc", steps: ["&kp Q", "&kp ESC"], term: 200 });
+  assert.deepEqual(p.holdTaps().map((h) => [h.label, h.term, h.quick, h.idle, h.flavor]), [["mt", 200, 0, 0, "hold-preferred"], ["lt", 200, 0, 0, "tap-preferred"], ["gesture_l", 200, 150, 150, "tap-preferred"]]);
+  p.setTapDance("td_q_esc", ["&kp Q", "&kp TAB"], 200);
+  p.setHoldTap("lt", { term: 170, quick: 0, idle: 0, flavor: "balanced" });
+  p.setComboTiming("scroll", { timeout: 80, idle: 150, layers: [0] });
+  assert.deepEqual(p.changes(String, (b) => b).map((c) => c.where), ["ダブルタップ", "長押しの判定", "コンボ（16 + 17）の効き方"]);
+  assert.equal(p.needsBothHalves, false);
+});
+
+for (const name of ["aerogu34", "aerogu38", "aerogu_cs", "mona2"]) test(`${name}: the ball's direction and fine tuning`, () => {
+  const keys = ["cursorX", "cursorY", "swapXY", "scrollX", "scrollY", "rotation", "snap", "deadzone", "stroke", "typingGuard", "idle"] as const;
+  const p = load(name);
+  let n = 0;
+  for (const k of keys) {
+    const was = p.get(k);
+    if (was === undefined) continue;
+    n++;
+    const others = () => keys.filter((x) => x !== k).map((x) => p.get(x));
+    const before = others();
+    for (const v of k === "rotation" ? [-10, 30] : k === "idle" ? [120] : k === "snap" ? [1, 2] : /X|Y/.test(k) ? [1 - was] : [40]) {
+      p.set(k, v);
+      assert.equal(p.get(k), v, k);
+      assert.deepEqual(others(), before, `${k} changes nothing else`);
+      assert.equal(p.changes(String, (b) => b).length, 1);
+    }
+    p.set(k, was);
+    assert.equal(p.get(k), was);
+    assert.deepEqual(p.changes(String, (b) => b), []);
+  }
+  if (name !== "mona2") { assert.equal(n, keys.length); assert.deepEqual(p.dirty, []); }
 });

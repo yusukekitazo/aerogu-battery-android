@@ -6,17 +6,17 @@ FW=os.environ.get('AEROGU_FW') or sys.exit('AEROGU_FW: folder with the .uf2 file
 OUT=os.path.join(H,'out'); os.makedirs(OUT,exist_ok=True); B=R+'studio/test/boards/aerogu34/'
 F={f:open(B+f).read() for f in os.listdir(B)}
 DEV=[{'address':'A','name':'Aerogu34'},{'address':'B','name':'Aerogu38'},{'address':'C','name':'Galaxy Buds'}]
-PATHS={f:('config/' if f.endswith('.keymap') else 'boards/shields/aerogu34/')+f for f in F}
+PATHS={f:('config/' if f.endswith(('.keymap','.yml')) else 'boards/shields/aerogu34/')+f for f in F}
 def slot(l,p,**k): return dict({'label':l,'percent':p,'fresh':True,'low':False,'unstable':False,'timeMs':1798370000000},**k)
 class App:
     def __init__(s,pw,token=True,build='success',ble=True,flash=True,kb=None,pre='',start=None,w=412,h=900,**info):
         s.b=pw.chromium.launch(executable_path=os.environ.get('CHROME','/usr/bin/google-chrome'),args=['--no-sandbox','--allow-file-access-from-files'])
         s.pg=s.b.new_page(viewport={'width':w,'height':h},device_scale_factor=2); s.errs=[]; s.pg.on('pageerror',lambda e:s.errs.append(str(e))); s.pg.on('console',lambda m:m.type=='error' and s.errs.append(m.text))
         s.files=dict(start or F); s.commits=[]; s.blobs={}; s.trees={}; s.calls=[]; s.poll=0; s.build=build; s.flash=flash; s.head='h0'; s.swap=None; s.pick='aerogu34_left.uf2'
-        s.info=dict({'dark':True,'theme':'auto','live':False,'versions':None,'permission':True,'bluetooth':True,'devices':DEV,'address':'A','name':'Aerogu34','hasToken':token,'slots':[slot('L',84),slot('R',83)],'target':None,'job':None,'project':None},**info)
+        s.info=dict({'dark':True,'theme':'auto','live':False,'minutes':15,'hosts':None,'versions':None,'permission':True,'bluetooth':True,'devices':DEV,'address':'A','name':'Aerogu34','hasToken':token,'slots':[slot('L',84),slot('R',83)],'target':None,'job':None,'project':None},**info)
         s.pg.expose_function('__py',s.call)
         s.pg.add_init_script("""const st=setTimeout; window.setTimeout=(f,ms,...a)=>st(f,ms>=8000?60:ms>50?ms/8:ms,...a);
-        window.saved={}; window.AeroguApp={info:()=>JSON.stringify(%s),select(a,n){},save(a,k,j){saved[k]=j},setToken(t){window.tok=t},openUrl(u){window.url=u},addWidget(){},setTheme(t){window.th=t},openBluetooth(){window.bt=1},askPermission(){},keepAwake(){},stopDrive(){window.stopped=1},watch(o){(window.watches??=[]).push(o)},setLive(o){window.liveSet=o},call:async(i,k,a)=>window.__aeroguApp(i,k.startsWith('usb')?await window.usb.call(k,JSON.parse(a)):await __py(k,a))};
+        window.saved={}; window.AeroguApp={info:()=>JSON.stringify(%s),select(a,n){},save(a,k,j){saved[k]=j},setToken(t){window.tok=t},openUrl(u){window.url=u},addWidget(){},setTheme(t){window.th=t},openBluetooth(){window.bt=1},askPermission(){},keepAwake(){},stopDrive(){window.stopped=1},watch(o){(window.watches??=[]).push(o)},setWidgetTime(o){window.liveSet=o},copy(t){window.copied=t},call:async(i,k,a)=>window.__aeroguApp(i,k.startsWith('usb')?await window.usb.call(k,JSON.parse(a)):await __py(k,a).then(r=>{if(k==='flash'&&r.ok)window.usb.dev=null;return r}))};
         window.AeroguBle={connect(){window.__aeroguBle(%s,'x')},write(d){},close(){}};"""%(json.dumps(s.info),"'closed'"))
         s.pg.add_init_script(open(OUT+'/usb.js').read())
         if kb: s.pg.add_init_script(open(OUT+'/kb.js').read()+';makeKeyboard(%s,%s)'%(json.dumps(F['aerogu34.keymap']),kb))
@@ -27,7 +27,7 @@ class App:
         a=json.loads(arg); s.calls.append((kind,a.get('method'),a.get('path') or a))
         if kind=='battery': return {'slots':s.info['slots'],'error':None}
         if kind=='image': return {'data':base64.b64encode(open(FW+'/'+(s.swap or {}).get(a['file'],a['file']),'rb').read()).decode()}
-        if kind=='pickFile': return {'name':s.pick,'size':404480}
+        if kind=='pickFile': return {'files':[{'name':n,'size':404480} for n in s.pick.split(',')]}
         if kind=='download': return {'files':['aerogu34_left.uf2','aerogu34_right.uf2','aerogu34_right_prospector.uf2','settings_reset.uf2']}
         if kind=='flash': return {'ok':s.flash,'message':'' if s.flash else 'ドライブが見つかりません'}
         P=a['path']; r=lambda o,c=200:{'status':c,'body':json.dumps(o)}; bd=json.loads(a['body']) if a['body'] else None
