@@ -74,8 +74,8 @@ interface Info {
 }
 type Screen =
   | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" | "hosts" | "health" | "switches" | "settings" | "icon" }
-  /** `own`: the sliders for a color of one's own are open. */
-  | { at: "look"; own: boolean }
+  /** `own`: the sliders for a color of one's own, kept here because black and white have no hue to read back. */
+  | { at: "look"; own: Hsl | null }
   | { at: "layers"; pick: number | null; name: string }
   | { at: "hostname"; index: number }
   | { at: "update"; build: Build; halves: Halves; clean: boolean }
@@ -835,7 +835,7 @@ const views: Record<Screen["at"], () => Child[]> = {
         info.system && btn([`${info.system === "Mac" ? "ログイン" : "Windowsの起動"}と同時に始める`, div("switch")], () => { info.login = !info.login; AeroguApp.setLogin!(info.login); draw(); }, "row", { role: "switch", "aria-checked": !!info.login }),
         !info.system && row("ウィジェットの残量", widgetTime(info.live ? 0 : info.minutes), () => go({ at: "live" })),
         !info.system && row("ウィジェットを追加", "", () => go({ at: "widget" })),
-        info.look && row("ウィジェットの背景", lookText(info.look), () => go({ at: "look", own: colorName(info.look!.color) === "好きな色" })),
+        info.look && row("ウィジェットの背景", lookText(info.look), () => go({ at: "look", own: colorName(info.look!.color) === "好きな色" ? toHsl(info.look!.color) : null })),
         info.icon && row("アイコン", ICONS.find(([id]) => id === info.icon)![1], () => go({ at: "icon" })),
         row("画面の明るさ", THEMES.find(([t]) => t === info.theme)![1], () => go({ at: "theme" }))),
       info.system && p(`窓を閉じても、${info.system === "Mac" ? "画面上のメニューバー" : "画面右下のタスクトレイ"}に残量を出し続けます。`, "note"),
@@ -1283,25 +1283,26 @@ const views: Record<Screen["at"], () => Child[]> = {
     const { own } = s.screen as Extract<Screen, { at: "look" }>, look = info.look!;
     const picture = el("img", { alt: "ウィジェットの見本" }) as HTMLImageElement;
     const show = (l: Look) => { picture.src = `data:image/png;base64,${AeroguApp.widgetPicture!(l.color, l.clear)}`; };
-    const set = (l: Partial<Look>, open = own) => { Object.assign(look, l); AeroguApp.setWidgetLook!(look.color, look.clear); s.screen = { at: "look", own: open }; draw(); };
-    const slider = (name: string, max: number, now: number, unit: string, next: (n: number) => Partial<Look>) => {
+    const set = (l: Partial<Look>, open: Hsl | null) => { Object.assign(look, l); AeroguApp.setWidgetLook!(look.color, look.clear); s.screen = { at: "look", own: open }; draw(); };
+    const slider = (name: string, max: number, now: number, unit: string, next: (n: number) => Partial<Look>, open: (n: number) => Hsl | null = () => own) => {
       const shown = el("b", null, `${now}${unit}`);
       const value = (e: Event) => Number((e.target as HTMLInputElement).value);
       return el("label", { className: "slide" }, el("span", null, name, shown), el("input", {
         type: "range", min: 0, max, step: max > 100 ? 5 : 1, value: now,
         oninput: (e: Event) => { shown.textContent = `${value(e)}${unit}`; show({ ...look, ...next(value(e)) }); },
-        onchange: (e: Event) => set(next(value(e))),
+        onchange: (e: Event) => set(next(value(e)), open(value(e))),
       }));
     };
-    const hsl = toHsl(look.color || "#4d7295");
-    const mixed = (i: number) => (n: number) => ({ color: toHex(hsl.map((x, k) => (k === i ? n : x)) as Hsl) });
+    const hsl = own ?? toHsl(look.color || "#4d7295");
+    const turned = (i: number) => (n: number) => hsl.map((x, k) => (k === i ? n : x)) as Hsl;
+    const part = (name: string, i: number, max: number, unit: string) => slider(name, max, hsl[i], unit, (n) => ({ color: toHex(turned(i)(n)) }), turned(i));
     show(look);
     return [
       back({ at: "settings" }, "ウィジェットの背景"),
       div("card", label("PREVIEW"), div("wallpaper", picture), p("後ろは壁紙の例です。", "note")),
-      div("card", label("COLOR"), div("swatches", ...COLORS.map(([name, color]) => btn([el("i", { className: color ? "" : "armor", style: { background: color } }), name], () => set({ color }, false), "", { "aria-pressed": !own && look.color === color })),
-        btn([el("i", { className: "own" }), "好きな色"], () => set({ color: look.color || toHex(hsl) }, true), "", { "aria-pressed": own })),
-        own && slider("色合い", 360, hsl[0], "°", mixed(0)), own && slider("鮮やかさ", 100, hsl[1], "%", mixed(1)), own && slider("明るさ", 100, hsl[2], "%", mixed(2)),
+      div("card", label("COLOR"), div("swatches", ...COLORS.map(([name, color]) => btn([el("i", { className: color ? "" : "armor", style: { background: color } }), name], () => set({ color }, null), "", { "aria-pressed": !own && look.color === color })),
+        btn([el("i", { className: "own" }), "好きな色"], () => set({ color: toHex(hsl) }, hsl), "", { "aria-pressed": !!own })),
+        own && part("色合い", 0, 360, "°"), own && part("鮮やかさ", 1, 100, "%"), own && part("明るさ", 2, 100, "%"),
         !own && !look.color && p("装甲は「画面の明るさ」に合わせて、昼は白、夜は黒になります。ほかの色は、昼も夜も同じです。", "note")),
       div("card", label("GLASS"), slider("透け具合", 100, look.clear, "%", (clear) => ({ clear })), p("大きくすると壁紙が見えます。数字とボタンの下には、読めるように薄い板が残ります。", "note")),
       p("置いてあるウィジェット全部に、すぐ効きます。", "note"),
