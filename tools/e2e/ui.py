@@ -48,6 +48,7 @@ class App:
             f=P.split('?')[0].split('/')[-1]; return r({'content':base64.b64encode(s.files[f].encode()).decode(),'sha':s.sha(s.files[f]),'encoding':'base64'})
         if '/artifacts' in P: return r({'artifacts':[{'id':5,'name':'firmware','expired':False,'digest':'sha256:x'}]})
         if '/compare/' in P: return r(s.compare) if s.compare else r({},404)
+        if '/actions/runs' in P and getattr(s,'runs',None) is not None: s.poll+=1; return r({'workflow_runs':[dict({'id':i,'name':'Build ZMK firmware','path':'','status':'completed','conclusion':'success','created_at':'2026-12-19T03:00:00Z'},**x) for i,x in enumerate(s.runs)]}) if s.runs else r({},0)
         if '/actions/runs' in P:
             s.poll+=1; return r({'workflow_runs':[{'id':1,'name':'Build ZMK firmware','path':'','status':'completed' if s.poll>1 else 'in_progress','conclusion':s.build,'head_sha':'c1','display_title':'ジェスチャーを直す','created_at':'2026-12-19T03:00:00Z'}]})
         raise Exception(P)

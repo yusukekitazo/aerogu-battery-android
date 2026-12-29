@@ -8,7 +8,7 @@ import type { Host } from "./bootloader";
 import { BY_OS, SYSTEMS, outcome, type Command, type Hosts, type Layout } from "./hosts";
 import { FirmwareError, roleOf, serialDfu, uf2ToImage, type FirmwareImage } from "./firmware";
 import {
-  centralFile, commitFiles, commitMessage, concernsOnly, firmwareArtifact, FlowError, goodRuns, listKeymaps, listRepos, loadProject,
+  centralFile, commitFiles, commitMessage, concernsOnly, firmwareArtifact, FlowError, recentRuns, listKeymaps, listRepos, loadProject,
   otherFile, selectable, sideOf, waitForBuild, type Github, type Loaded, type Reply, type Repo, type Target,
 } from "./flow";
 import type { Mismatch } from "./keymap";
@@ -107,6 +107,12 @@ const s = {
   hostsState: "" as "" | "reading" | "failed" | "missing" | "silent",
   /** Two commits, "old..new": the half without the keymap is the same in both. */
   unchanged: "",
+  /** When GitHub last answered about builds, and was last asked. */
+  checked: 0, tried: Date.now(),
+  /** Titles: of the build under way, and of the newest one if it failed. */
+  building: "", failed: "",
+  /** There is a newer firmware than the files that are loaded. */
+  behind: false,
   /** What the keyboard said about its firmware, until it is matched with a build. */
   running: null as { version: string; time: string } | null,
   pairings: null as Pairing[] | null,
@@ -415,7 +421,7 @@ async function startLive() {
 async function entered() {
   s.sure = false;
   if (s.screen.at === "keys") { unwatch(); void startLive(); } else stopLive();
-  if (s.screen.at === "home") void readBattery();
+  if (s.screen.at === "home") { void readBattery(); if (s.behind && !s.loading) void catchUp(); }
   if (s.screen.at === "pairings") void loadPairings();
   if (s.screen.at === "hosts") void loadHosts();
   if (s.screen.at === "health" && !s.health) void loadHealth();
@@ -467,6 +473,44 @@ async function reload(dropEdits = false) {
   s.loading = ""; draw();
 }
 
+/** While the app is in front: every 5 minutes, and every minute while GitHub is building. */
+const LOOK_MS = 5 * 60_000, LOOK_BUILDING_MS = 60_000;
+let away = false, looking = false;
+async function lookForFirmware() {
+  if (away || looking || !info.hasToken || !info.target || !loaded || s.loading || s.progress || info.job) return;
+  // Not quite the whole time: the timer runs once a minute.
+  if (Date.now() - s.tried < (s.building ? LOOK_BUILDING_MS : LOOK_MS) - 5000) return;
+  looking = true; s.tried = Date.now();
+  const mine = info, before = latest()?.sha;
+  try {
+    await loadBuilds();
+    if (info !== mine) return;
+    if (before && latest()?.sha !== before) { s.behind = true; s.notice = "新しいFWができています。"; }
+    // Only screens without anything half typed or half chosen are drawn anew.
+    if (s.progress || !["home", "settings", "history"].includes(s.screen.at)) return;
+    if (s.behind && s.screen.at === "home") await catchUp(); else draw();
+  } catch { /* the next time */ } finally { looking = false; }
+}
+/** Somebody else's change made that firmware: the keymap here is older now. */
+async function catchUp() {
+  // Reading the files again could drop edits that are not in the firmware yet: that is for the user to ask.
+  if (changes().length) return draw();
+  s.behind = false; const told = s.notice; await reload(); s.notice ||= told; draw();
+}
+
+/** At once, because the user asked. */
+async function checkNow() {
+  if (s.loading) return;
+  const last = s.checked;
+  s.notice = s.good = ""; s.behind = false;
+  await reload();
+  s.tried = Date.now();
+  if (s.error || s.notice || !info.target) { /* told already */ }
+  else if (s.checked === last) s.error = "GitHubに聞けませんでした。電波を確かめて、もう一度押してください。";
+  else if (!s.building && !s.failed) s.good = isLatest(centralSide()) && (!isSplit() || isLatest(other(centralSide()))) ? "確かめました。キーボードに入っているFWが最新です。" : `確かめました。GitHubで一番新しいFWは ${latest()?.sha.slice(0, 7) ?? "ありません"} です。`;
+  draw();
+}
+
 async function useRepo(repo: Repo): Promise<boolean> {
   const mine = info;
   const maps = await listKeymaps(gh, repo, info.name);
@@ -488,9 +532,10 @@ function setVersion(side: Side, v: Version) { info.versions = { ...info.versions
 /** Newest first. Failing is fine: everything else works without it. */
 async function loadBuilds() {
   const mine = info;
-  const runs = await goodRuns(gh, info.target!);
+  const { good, building, failed } = await recentRuns(gh, info.target!);
   if (info !== mine) return;
-  s.runs = runs.map((x) => ({ id: x.id, sha: x.head_sha, title: x.display_title, time: x.created_at }));
+  s.checked = Date.now(); s.building = building?.display_title ?? ""; s.failed = failed?.display_title ?? "";
+  s.runs = good.map((x) => ({ id: x.id, sha: x.head_sha, title: x.display_title, time: x.created_at }));
   settleVersion();
   const side = other(centralSide()), from = info.versions?.[side]?.sha, to = latest()?.sha;
   if (!isSplit() || !from || !to || same(from, to) || s.unchanged === `${from}..${to}`) return;
@@ -834,7 +879,7 @@ const views: Record<Screen["at"], () => Child[]> = {
       group("FIRMWARE",
         info.target && row("前のFWに戻す", "USBケーブル", () => go({ at: "history" })),
         row("手元のFWファイルを書き込む", "USBケーブル", () => go({ at: "file" })),
-        info.target && row("GitHubから読み込み直す", info.target.repo.split("/")[1], () => { go({ at: "home" }); void reload(); }),
+        info.target && row("最新のFWを確認", info.target.repo.split("/")[1], () => { go({ at: "home" }); void checkNow(); }),
         info.hasToken ? row("アクセスキー", "登録済み", () => go({ at: "token" })) : row("GitHubとつなぐ", "", () => go({ at: "token" }))),
       group("APP",
         info.system && btn([`${info.system === "Mac" ? "ログイン" : "Windowsの起動"}と同時に始める`, div("switch")], () => { info.login = !info.login; AeroguApp.setLogin!(info.login); draw(); }, "row", { role: "switch", "aria-checked": !!info.login }),
@@ -1442,7 +1487,7 @@ function updateView(): Child[] {
   const l = latest(), sides: Side[] = isSplit() ? ["left", "right"] : [centralSide()];
   if (s.loading || !l) return [p(s.loading || "変更はありません。キーや設定を変えると、ここからFWに反映できます。", "note")];
   const old = sides.filter((x) => !isLatest(x)), done = !old.length;
-  const c = centralSide();
+  const c = centralSide(), clock = s.checked ? new Date(s.checked).toLocaleTimeString("ja-JP", { hour: "numeric", minute: "2-digit" }) : "";
   const halves: Halves = !isSplit() ? "central" : old.length === 1 ? (old[0] === c ? "central" : "other") : "both";
   return [
     div("", p("最新の版", "note"), el("p", { className: "count" }, l.sha.slice(0, 7)), p(`${day(l.time)}　${l.title}`, "note")),
@@ -1450,6 +1495,10 @@ function updateView(): Child[] {
     !!l && isSplit() && unchanged(other(c)) && p(`${sideWord(other(c))}に関係する変更はないので、${sideWord(other(c))}は書き込まなくて大丈夫です。`, "note"),
     p("書き込みにはUSBケーブルが必要です。", "note"),
     btn(done ? "入れ直す" : "最新にする", () => go({ at: "update", build: l, halves, clean: false }), done ? "wide" : "wide primary"),
+    s.building && p(`GitHubで新しいFWを作っています: ${s.building.split("\n")[0]}`, "notice"),
+    s.failed && p(`一番新しい変更は、FWを作れませんでした: ${s.failed.split("\n")[0]}`, "notice bad"),
+    btn("最新のFWを確認", () => void checkNow()),
+    clock && p(`${clock} にGitHubを確認・開いている間は${s.building ? "1" : "5"}分ごとに自動で確認`, "note"),
   ];
 }
 
@@ -1789,13 +1838,15 @@ const resume = () => run(() => (info.job!.flash?.length ? flash() : info.job!.ru
 
 // --- start --------------------------------------------------------------------------
 (window as any).__aeroguResume = () => {
+  away = false;
   const now = JSON.parse(AeroguApp.info()) as Info;
   Object.assign(info, { permission: now.permission, bluetooth: now.bluetooth, devices: now.devices, slots: now.slots });
   if (openFromWidget(now.open)) return;
   if (s.progress) return;
-  draw(); void entered();
+  draw(); void entered(); void lookForFirmware();
 };
-(window as any).__aeroguPause = () => stopLive();
+(window as any).__aeroguPause = () => { away = true; stopLive(); };
+setInterval(() => void lookForFirmware(), 60_000);
 /** The phone's back gesture. False lets Android leave the app. */
 (window as any).__aeroguBack = () => {
   if (s.progress) return true;

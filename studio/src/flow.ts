@@ -168,6 +168,18 @@ export async function goodRuns(gh: Github, t: Target): Promise<(Run & { created_
   return workflow_runs.filter((r) => /build/i.test(`${r.name} ${r.path}`));
 }
 
+export type Built = Run & { created_at: string; display_title: string };
+/** Newest first. `building`: a newer one is on its way. `failed`: the newest one could not be built. */
+export async function recentRuns(gh: Github, t: Target): Promise<{ good: Built[]; building: Built | null; failed: Built | null }> {
+  const { workflow_runs } = await json<{ workflow_runs: (Built & { name: string; path: string })[] }>(
+    gh, "GET", `/repos/${t.repo}/actions/runs?branch=${encodeURIComponent(t.branch)}&per_page=30`);
+  const all = workflow_runs.filter((r) => /build/i.test(`${r.name} ${r.path}`));
+  const done = all.filter((r) => r.status === "completed" && r.conclusion === "success");
+  const newer = done.length ? all.slice(0, all.indexOf(done[0])) : all;
+  const building = newer.find((r) => r.status !== "completed") ?? null;
+  return { good: done.length ? done : await goodRuns(gh, t), building, failed: !building && newer[0]?.conclusion === "failure" ? newer[0] : null };
+}
+
 export async function firmwareArtifact(gh: Github, repo: string, run: number): Promise<{ id: number; digest?: string }> {
   const { artifacts } = await json<{ artifacts: Artifact[] }>(gh, "GET", `/repos/${repo}/actions/runs/${run}/artifacts?per_page=100`);
   const usable = artifacts.filter((a) => !a.expired);

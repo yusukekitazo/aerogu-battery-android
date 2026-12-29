@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { centralFile, commitFiles, concernsOnly, firmwareArtifact, FlowError, listKeymaps, listRepos, loadProject, otherFile, selectable, waitForBuild, type Github } from "../src/flow";
+import { recentRuns, centralFile, commitFiles, concernsOnly, firmwareArtifact, FlowError, listKeymaps, listRepos, loadProject, otherFile, selectable, waitForBuild, type Github } from "../src/flow";
 
 const ok = (o: unknown) => ({ status: 200, body: JSON.stringify(o) });
 const repo = { full_name: "y/zmk-keyboard-aerogu34", default_branch: "main" };
@@ -110,4 +110,15 @@ test("a change that concerns only the half with the keymap", async () => {
   assert.equal(await only([{ filename: "config/west.yml", status: "modified" }]), false, "too long to show");
   assert.equal(await only([f("config/aerogu34.keymap")], "diverged"), false);
   assert.equal(await only(undefined), false);
+});
+
+test("the newest firmware, one on its way, one that failed", async () => {
+  const run = (sha: string, status: string, conclusion: string | null, name = "Build ZMK firmware") => ({ id: 1, name, path: "", head_sha: sha, status, conclusion, display_title: sha });
+  const t = { repo: "o/r", branch: "main", path: "k" };
+  const ask = async (...runs: object[]) => { const r = await recentRuns(async () => ok({ workflow_runs: runs }), t); return [r.good[0]?.head_sha, r.building?.head_sha, r.failed?.head_sha]; };
+  assert.deepEqual(await ask(run("c", "completed", "success"), run("b", "completed", "failure")), ["c", undefined, undefined], "an old failure is over");
+  assert.deepEqual(await ask(run("d", "in_progress", null), run("c", "completed", "success")), ["c", "d", undefined]);
+  assert.deepEqual(await ask(run("d", "completed", "failure"), run("c", "completed", "success")), ["c", undefined, "d"]);
+  assert.deepEqual(await ask(run("d", "completed", "cancelled"), run("c", "completed", "success")), ["c", undefined, undefined]);
+  assert.deepEqual(await ask(run("x", "in_progress", null, "Draw"), run("c", "completed", "success")), ["c", undefined, undefined]);
 });
