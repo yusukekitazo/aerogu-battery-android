@@ -149,7 +149,7 @@ ZMK分割キーボードを、AndroidスマホだけでDYA Studioと同じよう
 
 - アプリの画面は `4mplelab/zmk-feature-web-firmware-updater` に合わせる（本人の希望）
 - 明るさは「スマホの設定に合わせる」「ライト」「ダーク」。アプリとウィジェットの両方に効く
-- Androidのアイコンは、すりガラスの上に白いaerogu34（本人の希望、`tools/icon/glass.py`）。Androidは透明な背景を黒く塗るので、ガラスは絵。Mac・Windowsは3Dの組み立て姿のまま。ホームのタイトルの左にも出す
+- Androidのアイコンは、黒っぽいスモークガラスの上に白いaerogu34（色も本人が選んだ、`tools/icon/glass.py`）。Androidは透明な背景を黒く塗るので、ガラスは絵。Mac・Windowsは3Dの組み立て姿のまま。ホームのタイトルの左にも出す
 
 ## 権限と通信
 

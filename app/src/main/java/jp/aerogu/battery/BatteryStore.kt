@@ -13,6 +13,11 @@ class BatteryStore(context: Context) {
         get() = prefs.getString("theme", null) ?: "auto"
         set(value) = prefs.edit().putString("theme", value).apply()
 
+    /** Background of the widgets. */
+    var look: WidgetLook
+        get() = WidgetLook.of(prefs.getString("widget_color", null).orEmpty(), prefs.getInt("widget_clear", 0))
+        set(value) = prefs.edit().putString("widget_color", value.color).putInt("widget_clear", value.clear).apply()
+
     /** Widgets in real time, at the price of a lasting notification. */
     var live: Boolean
         get() = prefs.getBoolean("live", false)

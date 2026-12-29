@@ -71,7 +71,7 @@ class BatteryService : Service() {
         val store = BatteryStore(this)
         val slots = store.slots
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java).setAction("${MainActivity.OPEN}home"),
+            this, 0, Intent(this, StudioActivity::class.java).setAction("${StudioActivity.OPEN}home"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val time = slots.maxOfOrNull { it.timeMs }?.let { SimpleDateFormat("H:mm", Locale.JAPAN).format(Date(it)) }

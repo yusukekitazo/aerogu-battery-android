@@ -39,7 +39,7 @@ main > * { flex: none; }
 .top.sub-page { justify-content: flex-start; }
 .top.sub-page h1 { font-size: 20px; }
 .top.brand { justify-content: flex-start; gap: 14px; }
-.app-icon { flex: none; width: 52px; height: 52px; border-radius: 13px; background: url("./icon.png") center / cover; } .app-icon.glass { background-image: url("./icon-android.png"); }
+.app-icon { flex: none; width: 52px; height: 52px; border-radius: 13px; background: url("./icon.png") center / cover; } .app-icon.smoke { background-image: url("./icons/smoke.png"); } .app-icon.gray { background-image: url("./icons/gray.png"); } .app-icon.blue { background-image: url("./icons/blue.png"); } .app-icon.green { background-image: url("./icons/green.png"); } .app-icon.wine { background-image: url("./icons/wine.png"); } .app-icon.orange { background-image: url("./icons/orange.png"); }
 .eyebrow { font: 700 11px/1.4 var(--font); letter-spacing: .2em; color: var(--muted); text-transform: uppercase; }
 .lead, .note { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .back { flex: none; width: 44px; padding: 0; display: grid; place-items: center; }
@@ -103,6 +103,9 @@ main > * { flex: none; }
 .two { display: flex; flex-wrap: wrap; gap: 8px; }
 .ball-area { position: relative; height: 200px; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; cursor: crosshair; background: var(--ground) repeating-linear-gradient(0deg, var(--line) 0 1px, transparent 1px 40px); touch-action: none; } .dot { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px; border-radius: 50%; background: var(--accent); pointer-events: none; }
 .slide { display: block; } .slide span { display: flex; justify-content: space-between; align-items: baseline; } .slide b { font: 500 18px/1.4 var(--mono); } input[type=range] { width: 100%; height: 40px; margin: 0; accent-color: var(--text); }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; } .swatches button { display: flex; align-items: center; justify-content: flex-start; gap: 9px; padding: 0 10px; font-size: 13px; } .swatches button[aria-pressed=true] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); font-weight: 700; }
+.swatches i { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--muted); } .swatches .armor { background: linear-gradient(110deg, #f2f4f6 50%, #2c323a 50%); } .swatches .own { background: conic-gradient(#e55, #dc5, #5c6, #5cd, #56e, #d5c, #e55); }
+.wallpaper { padding: 22px 14px; border-radius: 8px; display: grid; place-items: center; background: radial-gradient(circle at 22% 20%, #ffe7b8 0 12%, transparent 13%), linear-gradient(155deg, #f4f6fb 0 30%, #8fb7e6 30% 52%, #2f5d50 52% 70%, #0e1420 70%); } .wallpaper img { width: 100%; max-width: 328px; display: block; }
 .switch { flex: none; width: 46px; height: 26px; padding: 3px; border: 1px solid var(--line); border-radius: 13px; background: var(--ground); display: flex; } .switch::after { content: ""; width: 18px; height: 18px; border-radius: 9px; background: var(--muted); }
 [aria-checked=true] .switch { background: var(--text); border-color: var(--text); justify-content: flex-end; } [aria-checked=true] .switch::after { background: var(--ground); }
 

@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.util.SizeF
@@ -89,10 +90,12 @@ open class BatteryWidget : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context)
             val store = BatteryStore(context)
             // By default both versions are sent and the launcher shows the one for its mode.
-            val faces = when (store.theme) {
-                "light" -> listOf(WidgetFace(context, night = false))
-                "dark" -> listOf(WidgetFace(context, night = true))
-                else -> listOf(WidgetFace(context, night = false), WidgetFace(context, night = true))
+            // A color of the user's own is the same by day and by night.
+            val look = store.look
+            val faces = when {
+                store.theme == "light" || look.color.isNotEmpty() -> listOf(WidgetFace(context, night = false, look))
+                store.theme == "dark" -> listOf(WidgetFace(context, night = true, look))
+                else -> listOf(WidgetFace(context, night = false, look), WidgetFace(context, night = true, look))
             }
             val screen = context.resources.displayMetrics
             val budget = screen.widthPixels.toFloat() * screen.heightPixels * BYTES_PER_PIXEL
@@ -104,6 +107,18 @@ open class BatteryWidget : AppWidgetProvider() {
                     id, RemoteViews(sizes.associateWith { views(context, store, faces, it, scale, note) })
                 )
             }
+        }
+
+        /** The 4x2 one with the last values, for the settings screen. */
+        fun sample(context: android.app.Activity, look: WidgetLook): Bitmap {
+            val store = BatteryStore(context)
+            val night = when (store.theme) { "light" -> false; "dark" -> true; else -> BundledWeb.isDark(context) }
+            val units = listOf("L" to 84, "R" to 83).mapIndexed { i, (label, percent) ->
+                store.slots.getOrNull(i) ?: Slot(label, percent, 0, fresh = true)
+            }
+            val model = FaceModel(store.name ?: "キーボード", "12:34 更新", units, listOf("", ""), listOf(emptyList(), emptyList()), 0)
+            val buttons = listOf("キー", "コンボ", "ボール").map { FaceButton(it, false) } + FaceButton("反映 1", true)
+            return WidgetFace(context, night, look).draw(328f, 164f, 2f, FaceKind.WIDE, model, buttons)
         }
 
         /** The sizes the launcher shows this widget in: portrait, landscape, folded, unfolded. */
@@ -198,7 +213,7 @@ open class BatteryWidget : AppWidgetProvider() {
         /** The action makes each screen its own PendingIntent. */
         private fun open(context: Context, screen: String) = PendingIntent.getActivity(
             context, 0,
-            Intent(context, MainActivity::class.java).setAction("${MainActivity.OPEN}$screen"),
+            Intent(context, StudioActivity::class.java).setAction("${StudioActivity.OPEN}$screen"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
     }

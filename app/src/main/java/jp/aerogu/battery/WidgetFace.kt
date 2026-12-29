@@ -42,16 +42,28 @@ class FaceModel(
     val versions: List<String>, val logs: List<List<Sample>>, val nowMs: Long
 )
 
-/** Colors of the panel: white armor by day, gunmetal by night. */
-class FacePalette(night: Boolean) {
-    private val pick = { light: String, dark: String -> Color.parseColor(if (night) dark else light) }
-    val plateHigh = pick("#FFFFFF", "#3A4149")
-    val plateLow = pick("#CCD3DA", "#20242A")
-    val edge = pick("#7F8A95", "#0B0D0F")
-    val rim = pick("#FFFFFF", "#5B6570")
+/** Colors of the panel: white armor by day, gunmetal by night, or shades of the user's own color. */
+class FacePalette(night: Boolean, look: WidgetLook) {
+    private val tint = look.rgb
+    private val clear = look.clear / 100f
+    /** At this brightness black and white letters are equally easy to read. */
+    private val dark = if (tint == null) night else Color.luminance(tint) < .179f
+    private val pick = { light: String, dark: String -> Color.parseColor(if (this.dark) dark else light) }
+    private val shade = { armor: Int, to: Int, part: Float -> if (tint == null) armor else mix(tint, to, part) }
+    private val veil = { color: Int, solid: Float -> (color and 0xFFFFFF) or ((255 * solid).roundToInt() shl 24) }
+    private val ground = if (dark) Color.BLACK else Color.WHITE
+
+    // The plate can vanish; what lies under numbers and names never does, or some wallpaper would hide them.
+    private val plate = 1 - clear
+    private val line = 1 - clear * .7f
+    private val glass = 1 - clear * .42f
+    val plateHigh = veil(shade(pick("#FFFFFF", "#3A4149"), Color.WHITE, .16f), plate)
+    val plateLow = veil(shade(pick("#CCD3DA", "#20242A"), Color.BLACK, .2f), plate)
+    val edge = veil(shade(pick("#7F8A95", "#0B0D0F"), Color.BLACK, .5f), line)
+    val rim = veil(shade(pick("#FFFFFF", "#5B6570"), Color.WHITE, .35f), line)
     val bolt = pick("#9AA5B0", "#8A95A0")
-    val screen = pick("#E6EBEF", "#0C1013")
-    val screenRim = pick("#AAB4BE", "#3F4852")
+    val screen = veil(shade(pick("#E6EBEF", "#0C1013"), ground, .78f), glass)
+    val screenRim = veil(shade(pick("#AAB4BE", "#3F4852"), if (dark) Color.WHITE else Color.BLACK, .22f), line)
     val text = pick("#1A2025", "#EEF3F7")
     val sub = pick("#57626D", "#97A3AF")
     val dim = pick("#98A3AE", "#5D6873")
@@ -62,14 +74,25 @@ class FacePalette(night: Boolean) {
     val amber = pick("#F6B22D", "#F6B22D")
     val amberInk = pick("#1B1400", "#1B1400")
     val letter = pick("#8A5F00", "#F6B22D")
-    val keyHigh = pick("#FFFFFF", "#4B545E")
-    val keyLow = pick("#D9DFE5", "#2C323A")
-    val keyRim = pick("#FFFFFF", "#6D7883")
+    val keyHigh = veil(shade(pick("#FFFFFF", "#4B545E"), if (dark) Color.WHITE else ground, if (dark) .14f else .7f), glass)
+    val keyLow = veil(shade(pick("#D9DFE5", "#2C323A"), ground, if (dark) .3f else .5f), glass)
+    val keyRim = veil(shade(pick("#FFFFFF", "#6D7883"), Color.WHITE, .4f), line)
+
+    /** Letters right on the plate, and the glow that keeps them readable on any wallpaper. */
+    val plain = tint == null && clear == 0f
+    val plateText = if (plain) text else if (dark) Color.WHITE else Color.parseColor("#101418")
+    val plateSub = if (plain) sub else plateText
+    val glow = if (clear == 0f) 0 else veil(ground, min(1f, clear * 2))
+
+    private fun mix(a: Int, b: Int, part: Float): Int {
+        val at = { shift: Int -> ((a shr shift and 255) * (1 - part) + (b shr shift and 255) * part).roundToInt() shl shift }
+        return at(16) or at(8) or at(0) or (255 shl 24)
+    }
 }
 
 /** Draws the widget as an armored panel. All sizes are in dp. */
-class WidgetFace(context: Context, night: Boolean) {
-    private val c = FacePalette(night)
+class WidgetFace(context: Context, night: Boolean, look: WidgetLook) {
+    private val c = FacePalette(night, look)
     private val semi = context.resources.getFont(R.font.chakra_petch_600)
     private val bold = context.resources.getFont(R.font.chakra_petch_700)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -93,7 +116,7 @@ class WidgetFace(context: Context, night: Boolean) {
                 unit(m, 0, PAD, 8f, w / 2 - 3, h - 17, bar = 6f, letter = true)
                 unit(m, 1, w / 2 + 3, 8f, w - PAD, h - 17, bar = 6f, letter = true)
                 hazard(PAD + 4, h - 12, PAD + 34, h - 7)
-                text(m.status, w - PAD - 9, h - 6, 9.5f, c.sub, Paint.Align.RIGHT)
+                onPlate(m.status, w - PAD - 9, h - 6, 9.5f, c.plateSub, Paint.Align.RIGHT)
             }
             FaceKind.ROW -> {
                 val x = w - 118
@@ -101,15 +124,15 @@ class WidgetFace(context: Context, night: Boolean) {
                 unit(m, 0, PAD, 8f, mid - 3, h - 8, bar = 7f)
                 unit(m, 1, mid + 3, 8f, x - 6, h - 8, bar = 7f)
                 buttons(buttons, x, 8f, w - PAD, 8 + min(38f, h - 30), 5f)
-                text(m.status, w - PAD - 10, h - 9, 9.5f, c.sub, Paint.Align.RIGHT)
+                onPlate(m.status, w - PAD - 10, h - 9, 9.5f, c.plateSub, Paint.Align.RIGHT)
             }
             else -> {
                 val top = h - PAD - BUTTON
                 val wide = kind == FaceKind.WIDE || kind == FaceKind.LARGE
                 buttons(buttons, if (wide) PAD + 10 else PAD, top, w - PAD, h - PAD, 6f)
                 if (wide) {
-                    val name = text(m.title, 20f, 21f, 12.5f, c.text, strong = true)
-                    val status = text(m.status, w - 20, 20.5f, 10f, c.sub, Paint.Align.RIGHT)
+                    val name = onPlate(m.title, 20f, 21f, 12.5f, c.plateText, strong = true)
+                    val status = onPlate(m.status, w - 20, 20.5f, 10f, c.plateSub, Paint.Align.RIGHT)
                     hazard(28 + name, 12f, w - 28 - status, 19f)
                     bolt(11f, h - 11)
                     bolt(w - 11, 11f)
@@ -127,7 +150,7 @@ class WidgetFace(context: Context, night: Boolean) {
                         unit(m, 1, w / 2 + 3, PAD, w - PAD, bottom, bar = 8f)
                     }
                     hazard(PAD + 4, top - 14, PAD + 38, top - 8)
-                    text(m.status, w - PAD - 6, top - 7, 10f, c.sub, Paint.Align.RIGHT)
+                    onPlate(m.status, w - PAD - 6, top - 7, 10f, c.plateSub, Paint.Align.RIGHT)
                 }
             }
         }
@@ -174,6 +197,14 @@ class WidgetFace(context: Context, night: Boolean) {
         val width = measure(t, size, strong)
         canvas.drawText(t, x, y, paint)
         return width
+    }
+
+    private fun onPlate(
+        t: String, x: Float, y: Float, size: Float, color: Int,
+        align: Paint.Align = Paint.Align.LEFT, strong: Boolean = false
+    ): Float {
+        if (c.glow != 0) paint.setShadowLayer(3f, 0f, 0f, c.glow)
+        return text(t, x, y, size, color, align, strong).also { paint.clearShadowLayer() }
     }
 
     private fun measure(t: String, size: Float, strong: Boolean): Float {
