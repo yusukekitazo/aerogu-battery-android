@@ -30,7 +30,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /** Hosts the screens of studio/src/app.ts and gives them the phone's functions. */
-class MainActivity : Activity() {
+class StudioActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var store: BatteryStore
     private lateinit var link: StudioLink
@@ -280,15 +280,17 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun info(): String = JSONObject()
             .put("theme", store.theme)
+            .put("look", store.look.let { JSONObject().put("color", it.color).put("clear", it.clear) })
+            .put("icon", AppIcon.current(this@StudioActivity))
             .put("live", store.live).put("minutes", store.minutes)
-            .put("dark", BundledWeb.isDark(this@MainActivity))
+            .put("dark", BundledWeb.isDark(this@StudioActivity))
             .put("open", opening ?: JSONObject.NULL).also { opening = null }
-            .put("permission", BatteryReader.hasPermission(this@MainActivity))
+            .put("permission", BatteryReader.hasPermission(this@StudioActivity))
             .put("bluetooth", bluetoothOn())
             .put("devices", devices())
             .put("address", store.address ?: JSONObject.NULL)
             .put("name", store.name.orEmpty())
-            .put("hasToken", TokenVault(this@MainActivity).load() != null)
+            .put("hasToken", TokenVault(this@StudioActivity).load() != null)
             .put("slots", slots())
             .put("target", parsed(store.load("target")))
             .put("job", parsed(store.load("work")))
@@ -301,7 +303,7 @@ class MainActivity : Activity() {
         fun select(address: String, name: String) {
             store.select(address, name)
             main.post {
-                BatteryWidget.render(this@MainActivity)
+                BatteryWidget.render(this@StudioActivity)
                 BatteryLive.restart()
             }
         }
@@ -310,8 +312,8 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun watch(on: Boolean) {
             main.post {
-                if (!on || !resumed) return@post BatteryLive.release(this@MainActivity)
-                BatteryLive.hold(this@MainActivity, this@MainActivity) { error ->
+                if (!on || !resumed) return@post BatteryLive.release(this@StudioActivity)
+                BatteryLive.hold(this@StudioActivity, this@StudioActivity) { error ->
                     val state = JSONObject().put("slots", slots()).put("error", error ?: JSONObject.NULL)
                     script("window.__aeroguBattery&&window.__aeroguBattery($state)")
                 }
@@ -325,12 +327,12 @@ class MainActivity : Activity() {
             store.live = on
             if (minutes in BatteryJob.CHOICES) store.minutes = minutes
             main.post {
-                BatteryJob.schedule(this@MainActivity)
+                BatteryJob.schedule(this@StudioActivity)
                 // Without this permission it works all the same, only the notification stays hidden.
                 if (on && Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
-                BatteryService.sync(this@MainActivity)
+                BatteryService.sync(this@StudioActivity)
             }
         }
 
@@ -349,8 +351,27 @@ class MainActivity : Activity() {
             val name = mapOf("target" to "target", "job" to "work", "project" to "project", "versions" to "versions", "widget" to "widget", "hosts" to "hosts")[key]
                 ?: return
             store.save(address, name, json.takeIf { it != "null" })
-            if (key == "widget") main.post { BatteryWidget.render(this@MainActivity) }
+            if (key == "widget") main.post { BatteryWidget.render(this@StudioActivity) }
         }
+
+        /** [color]: "#rrggbb", or empty for the armor. [clear]: 0 to 100. */
+        @JavascriptInterface
+        fun setWidgetLook(color: String, clear: Int) {
+            store.look = WidgetLook.of(color, clear)
+            main.post { BatteryWidget.render(this@StudioActivity) }
+        }
+
+        /** What a widget would look like: a PNG in base64. */
+        @JavascriptInterface
+        fun widgetPicture(color: String, clear: Int): String {
+            val out = java.io.ByteArrayOutputStream()
+            BatteryWidget.sample(this@StudioActivity, WidgetLook.of(color, clear))
+                .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+        }
+
+        @JavascriptInterface
+        fun setIcon(name: String) = AppIcon.choose(this@StudioActivity, name)
 
         @JavascriptInterface
         fun setTheme(theme: String) {
@@ -358,12 +379,12 @@ class MainActivity : Activity() {
             store.theme = theme
             main.post {
                 showTheme()
-                BatteryWidget.render(this@MainActivity)
+                BatteryWidget.render(this@StudioActivity)
             }
         }
 
         @JavascriptInterface
-        fun setToken(token: String) = TokenVault(this@MainActivity).save(token)
+        fun setToken(token: String) = TokenVault(this@StudioActivity).save(token)
 
         @JavascriptInterface
         fun openUrl(url: String) {
@@ -380,8 +401,8 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun addWidget(size: String) {
             main.post {
-                val manager = AppWidgetManager.getInstance(this@MainActivity)
-                val widget = ComponentName(this@MainActivity, BatteryWidget.SIZES[size] ?: return@post)
+                val manager = AppWidgetManager.getInstance(this@StudioActivity)
+                val widget = ComponentName(this@StudioActivity, BatteryWidget.SIZES[size] ?: return@post)
                 if (!manager.isRequestPinAppWidgetSupported ||
                     !manager.requestPinAppWidget(widget, null, null)
                 ) toast("ホーム画面の長押し→ウィジェットから追加してください。")
@@ -393,7 +414,7 @@ class MainActivity : Activity() {
             main.post {
                 // After two refusals Android shows no dialog any more.
                 if (shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)) {
-                    this@MainActivity.askPermission()
+                    this@StudioActivity.askPermission()
                 } else {
                     startActivity(
                         Intent(

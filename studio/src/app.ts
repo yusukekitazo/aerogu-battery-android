@@ -1,6 +1,7 @@
 // The app's screens. State lives in `s`; every change redraws the screen.
 import { connectNative, preferCable } from "./ble";
 import { builtFrom, commitOf, enterBootloader, readBuild, readPairings, type Pairing, preferUsb, readConnections, selectHost, Silent } from "./bootloader";
+import { COLORS, colorName, ICONS, lookText, toHex, toHsl, type Hsl, type Look } from "./look";
 import { bounced, clearIncidents, openSwitches, readHealth, sinceStart, type Health, type Incident, type Switch } from "./diagnostics";
 import type { ByteTransport } from "./guard";
 import type { Host } from "./bootloader";
@@ -22,6 +23,10 @@ interface NativeApp {
   select(address: string, name: string): void;
   save(address: string, key: "target" | "job" | "project" | "versions" | "widget" | "hosts", json: string): void;
   setTheme(theme: Theme): void;
+  /** Android: the background of the widgets, a picture of it (PNG, base64), the launcher icon. */
+  setWidgetLook?(color: string, clear: number): void;
+  widgetPicture?(color: string, clear: number): string;
+  setIcon?(id: string): void;
   /** While on, every new battery value arrives in __aeroguBattery. */
   watch(on: boolean): void;
   /** Real-time widgets while the app is closed. */
@@ -58,6 +63,8 @@ interface Info {
   system?: "Mac" | "Windows" | "Linux"; login?: boolean;
   /** The screen a widget's button asked for, told once. */
   open: string | null;
+  /** Android only. */
+  look?: Look; icon?: string;
   dark: boolean; theme: Theme; live: boolean; minutes: number;
   permission: boolean; bluetooth: boolean; devices: { address: string; name: string }[]; address: string | null; name: string;
   hasToken: boolean; slots: Slot[]; target: Target | null; job: Job | null; project: Saved | null;
@@ -66,7 +73,9 @@ interface Info {
   hosts: { list?: Host[]; usbFirst?: boolean | null; names?: Record<string, string> } | null;
 }
 type Screen =
-  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" | "hosts" | "health" | "switches" | "settings" }
+  | { at: "home" | "keys" | "combos" | "ball" | "devices" | "token" | "review" | "history" | "stored" | "sleep" | "file" | "widget" | "pairings" | "theme" | "live" | "hosts" | "health" | "switches" | "settings" | "icon" }
+  /** `own`: the sliders for a color of one's own are open. */
+  | { at: "look"; own: boolean }
   | { at: "layers"; pick: number | null; name: string }
   | { at: "hostname"; index: number }
   | { at: "update"; build: Build; halves: Halves; clean: boolean }
@@ -144,7 +153,7 @@ const btn = (text: Child, onclick: () => void, className = "wide", extra: Record
 const svg = (d: string) => { const t = document.createElement("template"); t.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`; return t.content.firstChild!; };
 const go = (screen: Screen) => { s.screen = screen; s.notice = ""; s.good = ""; draw(true); void entered(); };
 /** Screens that carry the app's name rather than a tool's. */
-const brand = (eyebrow: string, title: string) => div("top brand", div(info.system ? "app-icon" : "app-icon glass", ""), div("", el("p", { className: "eyebrow" }, eyebrow), el("h1", null, title)));
+const brand = (eyebrow: string, title: string) => div("top brand", el("div", { className: `app-icon ${info.icon ?? ""}` }), div("", el("p", { className: "eyebrow" }, eyebrow), el("h1", null, title)));
 const top = (eyebrow: string, title: string, action?: Child, lead?: string) => div("top", div("", el("p", { className: "eyebrow" }, eyebrow), el("h1", null, title), !!lead && p(lead, "lead")), action);
 const label = (text: string) => div("section-label", text);
 const chip = (text: string, tone = "") => el("span", { className: `chip ${tone}` }, text);
@@ -158,7 +167,7 @@ const NAV: [Screen["at"], string, string][] = [
   ["hosts", "ペアリング", '<path d="M7 7.500l10 9-5 4.500V3l5 4.500-10 9"/>'],
   ["settings", "設定", '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'],
 ];
-const PARENT: Partial<Record<Screen["at"], Screen["at"]>> = { layers: "keys", switches: "health", tap: "combos", hold: "combos", combo: "combos", macro: "combos", gesture: "ball", hostname: "hosts", pairings: "hosts", health: "settings", sleep: "settings", history: "settings", file: "settings", token: "settings", theme: "settings", live: "settings", widget: "settings" };
+const PARENT: Partial<Record<Screen["at"], Screen["at"]>> = { layers: "keys", switches: "health", tap: "combos", hold: "combos", combo: "combos", macro: "combos", gesture: "ball", hostname: "hosts", pairings: "hosts", health: "settings", look: "settings", icon: "settings", sleep: "settings", history: "settings", file: "settings", token: "settings", theme: "settings", live: "settings", widget: "settings" };
 const hasBall = () => !!project && (project.get("cpi") !== undefined || project.gestures().length > 0);
 
 let lastAt = "", awake = false;
@@ -826,6 +835,8 @@ const views: Record<Screen["at"], () => Child[]> = {
         info.system && btn([`${info.system === "Mac" ? "ログイン" : "Windowsの起動"}と同時に始める`, div("switch")], () => { info.login = !info.login; AeroguApp.setLogin!(info.login); draw(); }, "row", { role: "switch", "aria-checked": !!info.login }),
         !info.system && row("ウィジェットの残量", widgetTime(info.live ? 0 : info.minutes), () => go({ at: "live" })),
         !info.system && row("ウィジェットを追加", "", () => go({ at: "widget" })),
+        info.look && row("ウィジェットの背景", lookText(info.look), () => go({ at: "look", own: colorName(info.look!.color) === "好きな色" })),
+        info.icon && row("アイコン", ICONS.find(([id]) => id === info.icon)![1], () => go({ at: "icon" })),
         row("画面の明るさ", THEMES.find(([t]) => t === info.theme)![1], () => go({ at: "theme" }))),
       info.system && p(`窓を閉じても、${info.system === "Mac" ? "画面上のメニューバー" : "画面右下のタスクトレイ"}に残量を出し続けます。`, "note"),
     ];
@@ -1267,6 +1278,39 @@ const views: Record<Screen["at"], () => Child[]> = {
     back({ at: "settings" }, "画面の明るさ"),
     p("アプリとウィジェットの両方に効きます。", "note"),
     div("card", div("list", THEMES.map(([t, name]) => btn([el("span", { className: "names" }, name), t === info.theme ? chip("使用中", "ok") : el("span", null, "")], () => { info.theme = t; AeroguApp.setTheme(t); draw(); }, "row", { "aria-pressed": t === info.theme })))),
+  ],
+  look() {
+    const { own } = s.screen as Extract<Screen, { at: "look" }>, look = info.look!;
+    const picture = el("img", { alt: "ウィジェットの見本" }) as HTMLImageElement;
+    const show = (l: Look) => { picture.src = `data:image/png;base64,${AeroguApp.widgetPicture!(l.color, l.clear)}`; };
+    const set = (l: Partial<Look>, open = own) => { Object.assign(look, l); AeroguApp.setWidgetLook!(look.color, look.clear); s.screen = { at: "look", own: open }; draw(); };
+    const slider = (name: string, max: number, now: number, unit: string, next: (n: number) => Partial<Look>) => {
+      const shown = el("b", null, `${now}${unit}`);
+      const value = (e: Event) => Number((e.target as HTMLInputElement).value);
+      return el("label", { className: "slide" }, el("span", null, name, shown), el("input", {
+        type: "range", min: 0, max, step: max > 100 ? 5 : 1, value: now,
+        oninput: (e: Event) => { shown.textContent = `${value(e)}${unit}`; show({ ...look, ...next(value(e)) }); },
+        onchange: (e: Event) => set(next(value(e))),
+      }));
+    };
+    const hsl = toHsl(look.color || "#4d7295");
+    const mixed = (i: number) => (n: number) => ({ color: toHex(hsl.map((x, k) => (k === i ? n : x)) as Hsl) });
+    show(look);
+    return [
+      back({ at: "settings" }, "ウィジェットの背景"),
+      div("card", label("PREVIEW"), div("wallpaper", picture), p("後ろは壁紙の例です。", "note")),
+      div("card", label("COLOR"), div("swatches", ...COLORS.map(([name, color]) => btn([el("i", { className: color ? "" : "armor", style: { background: color } }), name], () => set({ color }, false), "", { "aria-pressed": !own && look.color === color })),
+        btn([el("i", { className: "own" }), "好きな色"], () => set({ color: look.color || toHex(hsl) }, true), "", { "aria-pressed": own })),
+        own && slider("色合い", 360, hsl[0], "°", mixed(0)), own && slider("鮮やかさ", 100, hsl[1], "%", mixed(1)), own && slider("明るさ", 100, hsl[2], "%", mixed(2)),
+        !own && !look.color && p("装甲は「画面の明るさ」に合わせて、昼は白、夜は黒になります。ほかの色は、昼も夜も同じです。", "note")),
+      div("card", label("GLASS"), slider("透け具合", 100, look.clear, "%", (clear) => ({ clear })), p("大きくすると壁紙が見えます。数字とボタンの下には、読めるように薄い板が残ります。", "note")),
+      p("置いてあるウィジェット全部に、すぐ効きます。", "note"),
+    ];
+  },
+  icon: () => [
+    back({ at: "settings" }, "アイコン"),
+    p("ホーム画面とアプリ一覧のアイコンを変えます。変えると、ホーム画面に置いたアイコンが消えたり、場所が変わったりすることがあります。そのときは、アプリ一覧から置き直してください。ウィジェットと設定はそのままです。", "note"),
+    div("card", div("list", ICONS.map(([id, name]) => btn([el("div", { className: `app-icon ${id}` }), el("span", { className: "names" }, name), id === info.icon ? chip("使用中", "ok") : el("span", null, "")], () => { info.icon = id; AeroguApp.setIcon!(id); draw(); }, "row", { "aria-pressed": id === info.icon })))),
   ],
   widget: () => [
     back({ at: "settings" }, "ウィジェットを追加"),
