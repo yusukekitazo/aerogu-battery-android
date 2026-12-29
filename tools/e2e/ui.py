@@ -9,16 +9,16 @@ DEV=[{'address':'A','name':'Aerogu34'},{'address':'B','name':'Aerogu38'},{'addre
 PATHS={f:('config/' if f.endswith(('.keymap','.yml')) else 'boards/shields/aerogu34/')+f for f in F}
 def slot(l,p,**k): return dict({'label':l,'percent':p,'fresh':True,'low':False,'unstable':False,'timeMs':1798370000000},**k)
 class App:
-    def __init__(s,pw,token=True,build='success',ble=True,flash=True,kb=None,pre='',start=None,w=412,h=900,**info):
+    def __init__(s,pw,token=True,build='success',ble=True,flash=True,kb=None,pre='',start=None,compare=None,w=412,h=900,**info):
         s.b=pw.chromium.launch(executable_path=os.environ.get('CHROME','/usr/bin/google-chrome'),args=['--no-sandbox','--allow-file-access-from-files'])
         s.pg=s.b.new_page(viewport={'width':w,'height':h},device_scale_factor=2); s.errs=[]; s.pg.on('pageerror',lambda e:s.errs.append(str(e))); s.pg.on('console',lambda m:m.type=='error' and s.errs.append(m.text))
-        s.files=dict(start or F); s.commits=[]; s.blobs={}; s.trees={}; s.calls=[]; s.poll=0; s.build=build; s.flash=flash; s.head='h0'; s.swap=None; s.pick='aerogu34_left.uf2'
+        s.files=dict(start or F); s.commits=[]; s.blobs={}; s.trees={}; s.calls=[]; s.poll=0; s.build=build; s.flash=flash; s.head='h0'; s.swap=None; s.pick='aerogu34_left.uf2'; s.compare=compare
         s.info=dict({'dark':True,'theme':'auto','live':False,'minutes':15,'hosts':None,'versions':None,'permission':True,'bluetooth':True,'devices':DEV,'address':'A','name':'Aerogu34','hasToken':token,'slots':[slot('L',84),slot('R',83)],'target':None,'job':None,'project':None},**info)
         s.pg.expose_function('__py',s.call)
         s.pg.add_init_script("""const st=setTimeout; window.setTimeout=(f,ms,...a)=>st(f,ms>=8000?60:ms>50?ms/8:ms,...a);
         window.saved={}; window.AeroguApp={info:()=>JSON.stringify(%s),select(a,n){},save(a,k,j){saved[k]=j},setToken(t){window.tok=t},openUrl(u){window.url=u},addWidget(){},setTheme(t){window.th=t},openBluetooth(){window.bt=1},askPermission(){},keepAwake(){},stopDrive(){window.stopped=1},watch(o){(window.watches??=[]).push(o)},setWidgetTime(o){window.liveSet=o},copy(t){window.copied=t},call:async(i,k,a)=>window.__aeroguApp(i,k.startsWith('usb')?await window.usb.call(k,JSON.parse(a)):await __py(k,a).then(r=>{if(k==='flash'&&r.ok)window.usb.dev=null;return r}))};
         window.AeroguBle={connect(){window.__aeroguBle(%s,'x')},write(d){},close(){}};"""%(json.dumps(s.info),"'closed'"))
-        s.pg.add_init_script(open(OUT+'/usb.js').read())
+        s.pg.add_init_script('window.kbSource=%s;'%json.dumps(F['aerogu34.keymap'])+open(OUT+'/usb.js').read())
         if kb: s.pg.add_init_script(open(OUT+'/kb.js').read()+';makeKeyboard(%s,%s)'%(json.dumps(F['aerogu34.keymap']),kb))
         if pre: s.pg.add_init_script(pre)
         s.pg.goto('file://'+R+'app/src/main/assets/ui/index.html'); s.pg.wait_for_timeout(900)
@@ -47,6 +47,7 @@ class App:
         if '/contents/' in P:
             f=P.split('?')[0].split('/')[-1]; return r({'content':base64.b64encode(s.files[f].encode()).decode(),'sha':s.sha(s.files[f]),'encoding':'base64'})
         if '/artifacts' in P: return r({'artifacts':[{'id':5,'name':'firmware','expired':False,'digest':'sha256:x'}]})
+        if '/compare/' in P: return r(s.compare) if s.compare else r({},404)
         if '/actions/runs' in P:
             s.poll+=1; return r({'workflow_runs':[{'id':1,'name':'Build ZMK firmware','path':'','status':'completed' if s.poll>1 else 'in_progress','conclusion':s.build,'head_sha':'c1','display_title':'ジェスチャーを直す','created_at':'2026-12-19T03:00:00Z'}]})
         raise Exception(P)

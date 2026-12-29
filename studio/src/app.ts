@@ -1,13 +1,13 @@
 // The app's screens. State lives in `s`; every change redraws the screen.
 import { connectNative, preferCable } from "./ble";
-import { builtFrom, commitOf, enterBootloader, readBuild, readPairings, type Pairing, preferUsb, readConnections, selectHost } from "./bootloader";
+import { builtFrom, commitOf, enterBootloader, readBuild, readPairings, type Pairing, preferUsb, readConnections, selectHost, Silent } from "./bootloader";
 import { bounced, clearIncidents, openSwitches, readHealth, type Health, type Incident, type Switch } from "./diagnostics";
 import type { ByteTransport } from "./guard";
 import type { Host } from "./bootloader";
 import { BY_OS, SYSTEMS, outcome, type Command, type Hosts, type Layout } from "./hosts";
 import { FirmwareError, roleOf, serialDfu, uf2ToImage, type FirmwareImage } from "./firmware";
 import {
-  centralFile, commitFiles, commitMessage, firmwareArtifact, FlowError, goodRuns, listKeymaps, listRepos, loadProject,
+  centralFile, commitFiles, commitMessage, concernsOnly, firmwareArtifact, FlowError, goodRuns, listKeymaps, listRepos, loadProject,
   otherFile, selectable, sideOf, waitForBuild, type Github, type Loaded, type Reply, type Repo, type Target,
 } from "./flow";
 import type { Mismatch } from "./keymap";
@@ -95,11 +95,13 @@ const s = {
   mismatches: null as Mismatch[] | null,
   repos: null as Repo[] | null, paths: null as { repo: Repo; paths: string[] } | null,
   runs: null as Build[] | null, versionRead: false, watching: false,
-  hostsState: "" as "" | "reading" | "failed" | "missing",
+  hostsState: "" as "" | "reading" | "failed" | "missing" | "silent",
+  /** Two commits, "old..new": the half without the keymap is the same in both. */
+  unchanged: "",
   /** What the keyboard said about its firmware, until it is matched with a build. */
   running: null as { version: string; time: string } | null,
   pairings: null as Pairing[] | null,
-  health: null as Health | null, healthState: "" as "" | "reading" | "failed" | "missing",
+  health: null as Health | null, healthState: "" as "" | "reading" | "failed" | "missing" | "silent",
   /** Asked once more before the log is cleared. */
   sure: false,
   /** `start`: the counts when the screen was opened. Presses since then are the test. */
@@ -476,6 +478,10 @@ async function loadBuilds() {
   if (info !== mine) return;
   s.runs = runs.map((x) => ({ id: x.id, sha: x.head_sha, title: x.display_title, time: x.created_at }));
   settleVersion();
+  const side = other(centralSide()), from = info.versions?.[side]?.sha, to = latest()?.sha;
+  if (!isSplit() || !from || !to || same(from, to) || s.unchanged === `${from}..${to}`) return;
+  const only = await concernsOnly(gh, info.target!.repo, from, to, centralSide()).catch(() => false);
+  if (info === mine) s.unchanged = only ? `${from}..${to}` : "";
 }
 
 async function loadHosts() {
@@ -491,7 +497,7 @@ async function loadHosts() {
       const found = await readConnections(transport);
       if (info === mine) { s.hostsState = found ? "" : "missing"; if (found) saveHosts(found); }
     }
-  } catch { if (info === mine) s.hostsState = "failed"; }
+  } catch (e) { if (info === mine) s.hostsState = e instanceof Silent ? "silent" : "failed"; }
   link?.abort();
   if (quiet === link) quiet = null;
   if (info === mine && s.hostsState === "reading") s.hostsState = "";
@@ -522,7 +528,7 @@ async function loadHealth() {
   if (!info.permission || s.healthState === "reading") return;
   const mine = info, on = () => info === mine && s.screen.at === "health";
   s.healthState = "reading" as typeof s.healthState; draw();
-  let link: AbortController | null = null, state: "" | "failed" | "missing" = "failed";
+  let link: AbortController | null = null, state: "" | "failed" | "missing" | "silent" = "failed";
   try {
     const transport = await connectNative();
     link = transport.abortController;
@@ -531,7 +537,7 @@ async function loadHealth() {
       const found = await readHealth(transport);
       if (info === mine) { state = found ? "" : "missing"; s.health = found ?? s.health; }
     }
-  } catch { /* told on the screen */ }
+  } catch (e) { if (e instanceof Silent) state = "silent"; }
   link?.abort();
   if (quiet === link) quiet = null;
   if (info === mine) s.healthState = state;
@@ -637,6 +643,11 @@ function switchKey(profile: number): string {
     return n && !hold ? `${l.name}層の「${keyLetter(at)}」` : `${hold ? `${hold}を押したまま` : ""}「${keyLetter(at)}」`;
   }
   return "";
+}
+/** Connected, yet no answer: it answers only the device it types to. */
+function silentText(): string {
+  const key = switchKey(0);
+  return `キーボードから返事がありません。入力先がほかの機器やUSBになっていると、こうなります。${here}に文字が打てないときは、入力先を${here}の番号に戻してください${key ? `（1番なら、キーボードで${key}）` : ""}。文字が打てるときは、${sideWord(centralSide())}の電源を入れ直してください。`;
 }
 /** The keys next to them that remove pairings. */
 function clearKeys(): string {
@@ -746,12 +757,14 @@ function batteryView() {
 
 const latest = (): Build | null => s.runs?.[0] ?? null;
 const same = (a: string, b: string) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
-const isLatest = (side: Side) => { const v = info.versions?.[side], l = latest(); return !!v && !!l && same(v.sha, l.sha); };
+/** The other half's firmware is older, but nothing since then concerns that half. */
+const unchanged = (side: Side) => { const v = info.versions?.[side], l = latest(); return side !== centralSide() && !!v?.sha && !!l && s.unchanged === `${v.sha}..${l.sha}`; };
+const isLatest = (side: Side) => { const v = info.versions?.[side], l = latest(); return !!v && !!l && (same(v.sha, l.sha) || unchanged(side)); };
 const day = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }); };
 function versionView(side: Side) {
   const v = info.versions?.[side];
   return div("version",
-    div("half-head", el("span", { className: "label" }, "FW"), v && latest() ? (isLatest(side) ? chip("最新", "ok") : v.sha ? chip("新しい版あり", "now") : null) : null),
+    div("half-head", el("span", { className: "label" }, "FW"), v && latest() ? (unchanged(side) ? chip("変更なし", "ok") : isLatest(side) ? chip("最新", "ok") : v.sha ? chip("新しい版あり", "now") : null) : null),
     el("span", { className: "note" }, v ? [day(v.time) || v.title, v.sha && ` · ${v.sha.slice(0, 7)}`] : "まだ分かりません"));
 }
 
@@ -1068,7 +1081,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const half = (name: string, all: Incident[] | null) => [el("h2", null, name), all === null ? p(name === "左手" ? "左手からは読めません。左手のFWに記録の機能が入っていないか、右手とつながっていません。" : "このFWには、記録の機能が入っていません。", "note")
       : !all.length ? p("異常の記録はありません。", "note")
       : div("list", all.slice(0, 20).map((i) => el("div", { className: "row" }, div("names", el("span", null, INCIDENTS[i.kind]), el("div", { className: "note" }, i.detail)), el("span", null, `起動から${duration(i.uptimeS)}`))))];
-    const state = { "": "今の状態です。", reading: "キーボードから読んでいます", failed: `今は読めません。キーボードを${machine}につないでください。`, missing: "このキーボードのFWには、診断の機能が入っていません。" }[s.healthState];
+    const state = { "": "今の状態です。", reading: "キーボードから読んでいます", failed: `今は読めません。キーボードを${machine}につないでください。`, missing: "このキーボードのFWには、診断の機能が入っていません。", silent: silentText() }[s.healthState];
     return [
       back({ at: "settings" }, "診断"),
       div("card-head", p(state, "note"), s.healthState !== "reading" && btn("読み直す", () => void loadHealth(), "ghost")),
@@ -1136,7 +1149,7 @@ const views: Record<Screen["at"], () => Child[]> = {
       div("card", label("CHANGES"), div("", list.map((c) => div("change", p(c.where, "note"), el("div", null, el("s", null, c.before), "→", el("b", null, c.after)))))),
       s.error && p(s.error, "notice bad"),
       div("stack",
-        p(project!.needsBothHalves ? "左右両方に書き込みます。ケーブルは案内が出てからさしてください。" : "書き込みまで自動で進みます。ケーブルは案内が出てからさしてください。", "note"),
+        p(project!.needsBothHalves ? `左右両方に書き込みます。先に${sideWord(centralSide())}の電源を入れて、ケーブルをさしておくと早く進みます。` : `書き込みまで自動で進みます。先に${sideWord(centralSide())}の電源を入れて、ケーブルをさしておいてください。`, "note"),
         btn(`${list.length}か所を反映する`, () => void publish(), "wide primary"),
         btn("変更を全部取り消す", () => { project = new Project(loaded!.files, info.target!.path); persist(); go({ at: "home" }); })),
     ];
@@ -1158,7 +1171,7 @@ const views: Record<Screen["at"], () => Child[]> = {
         div("", p(newest ? "最新の版" : "選んだ版", "note"), el("p", { className: "count" }, u.build.sha.slice(0, 7)), p(`${day(u.build.time)}　${u.build.title}`, "note"))),
       isSplit() && div("card", label("HALVES"), div("seg", names.map(([h, name]) => btn(name, () => { u.halves = h; draw(); }, "", { "aria-pressed": u.halves === h }))),
         p(u.halves === "both" ? `${sideWord(c)} → ${sideWord(other(c))}の順に書き込みます。${sideWord(other(c))}は、書き込みモードにする操作が必要です。`
-          : u.halves === "central" ? "書き込みモードへの切り替えも自動です。" : `${sideWord(other(c))}を書き込みモードにする操作が必要です。`, "note")),
+          : u.halves === "central" ? `${sideWord(c)}の電源を入れて、ケーブルをさしておいてください。あとは自動です。` : `${sideWord(other(c))}を書き込みモードにする操作が必要です。`, "note")),
       u.halves !== "other" && div("card", label("OPTIONS"), div("list", btn(["本体に残ったキーの割り当ても消す", div("switch")], () => { u.clean = !u.clean; draw(); }, "row", { role: "switch", "aria-checked": u.clean })),
         p("キーがおかしくなって戻らないときに使います。ペアリングは消えません。", "note")),
       btn("更新する", () => { setJob({ commit: u.build.sha, run: u.build.id, title: u.build.title, time: u.build.time, halves: isSplit() ? u.halves : "central", clean: u.clean && u.halves !== "other" }); firstStep = 1; void run(download); }, "wide primary"),
@@ -1203,7 +1216,7 @@ const views: Record<Screen["at"], () => Child[]> = {
       top("Pairing", "ペアリングと配列"),
       s.error && p(s.error, "notice bad"),
       n > 0 && btn(`FWに反映する（${n}か所）`, () => go({ at: "review" }), "wide primary"),
-      div("card-head", p(s.hostsState === "reading" ? "キーボードから読んでいます" : s.hostsState === "failed" ? `今は読めません。${list ? "前回の状況です。" : ""}キーボードを${machine}につないでください。` : s.hostsState === "missing" ? "このキーボードのFWは、ペアリングの状況を答えられません。" : "今の状況です。", "note"), s.hostsState !== "reading" && btn("読み直す", () => void loadHosts(), "ghost")),
+      div("card-head", p(s.hostsState === "reading" ? "キーボードから読んでいます" : s.hostsState === "failed" ? `今は読めません。${list ? "前回の状況です。" : ""}キーボードを${machine}につないでください。` : s.hostsState === "silent" ? silentText() : s.hostsState === "missing" ? "このキーボードのFWは、ペアリングの状況を答えられません。" : "今の状況です。", "note"), s.hostsState !== "reading" && btn("読み直す", () => void loadHosts(), "ghost")),
       problem && p(`このキーボードでは、配列とCommandの設定は使えません。${problem}`, "notice"),
       !project && p("配列を変えるには、先にホームでGitHubとつないでください。", "notice"),
       ...shown.map(card),
@@ -1378,6 +1391,7 @@ function updateView(): Child[] {
   return [
     div("", p("最新の版", "note"), el("p", { className: "count" }, l.sha.slice(0, 7)), p(`${day(l.time)}　${l.title}`, "note")),
     done && p("キーボードは最新です。", "note"),
+    !!l && isSplit() && unchanged(other(c)) && p(`${sideWord(other(c))}に関係する変更はないので、${sideWord(other(c))}は書き込まなくて大丈夫です。`, "note"),
     btn(done ? "入れ直す" : "最新にする", () => go({ at: "update", build: l, halves, clean: false }), done ? "wide" : "wide primary"),
   ];
 }
@@ -1463,7 +1477,7 @@ async function run(work: () => Promise<void>) {
     const job = info.job;
     s.progress = {
       step: -1, title: "止まりました", detail: e instanceof FlowError || e instanceof FirmwareError || e instanceof LiveError ? e.message : `予期しないエラー: ${message(e)}`,
-      choices: [...(job ? [{ label: job.flash?.length ? "もう一度書き込む" : "続きからやり直す", main: true, run: () => void resume() }, { label: "あきらめる", run: () => { setJob(null); finish(); } }] : []), { label: "ホームに戻る", run: finish }],
+      choices: [...(job ? [{ label: job.flash?.length ? "もう一度書き込む" : "続きからやり直す", main: true, run: () => void resume() }, ...(e instanceof WriteError ? [{ label: "別の方法で書き込む（ドライブ）", run: () => { byDrive = true; void resume(); } }] : []), { label: "あきらめる", run: () => { setJob(null); finish(); } }] : []), { label: "ホームに戻る", run: finish }],
     };
     draw();
   } finally { running = false; }
@@ -1543,6 +1557,8 @@ function bootloaderKey(side: Side): string {
 }
 
 class Cancelled extends Error {}
+/** The serial port did not work; the drive may. */
+class WriteError extends FlowError {}
 /** Shows a step until `poll` finds something, a choice is pressed, or it was asked `tries` times (0.4 s each). */
 async function wait<T, C extends string>(progress: NonNullable<typeof s.progress>, choices: { label: string; value: C; main?: boolean }[], poll: () => Promise<T | null>, tries = Infinity): Promise<T | C | "late"> {
   let chosen: C | "cancel" | null = null;
@@ -1561,6 +1577,15 @@ async function wait<T, C extends string>(progress: NonNullable<typeof s.progress
 const bootDevice = async (): Promise<UsbDevice | null> => (await usb.list()).find(isBootloader) ?? null;
 /** A running keyboard on the cable, with a serial port. */
 const cableKeyboard = async (): Promise<UsbDevice | null> => (await usb.list()).find((d) => isKeyboard(d) && d.serial) ?? null;
+
+/** The same, also when its firmware has no serial port. */
+const onTheCable = async (): Promise<boolean> => (await usb.list()).some(isKeyboard);
+/** Halves already written and still on the cable, by the name the system gave them. */
+const written = new Set<string>();
+/** Set by the way out of a failed write: the bootloader's drive instead of its serial port. */
+let byDrive = false;
+/** Whether the keyboard's own files ask for the module that listens for the touch. */
+const canTouch = () => !project || Object.values(project.files).some((t) => /cdc-acm-bootloader-trigger/i.test(t));
 
 /** After writing: the board leaves its bootloader. Seeing it come back as a keyboard is the proof; not every half does over USB. */
 async function restarted(word: string): Promise<boolean> {
@@ -1597,31 +1622,50 @@ async function flash(): Promise<void> {
   if (flashing.filter((f) => !f.done).map((f) => f.file).join() !== info.job!.flash!.map((f) => f.file).join()) flashing = info.job!.flash!.map((f) => ({ file: f.file, side: isSplit() ? half(f.central) : null, done: false }));
   const side = half(item.central), word = sideWord(side);
   const image = await imageOf(item.file);
-  let device = await bootDevice(), drive = false, late = false, sure = false;
+  let device = await bootDevice(), drive = byDrive, late = false, sure = false;
+  byDrive = false;
+  /** Whether the user has to press reset: always for the half without the keymap, else when the switch does not work. */
+  let byHand = !item.central, asked = 0;
   const silent = new Set<string>(); // boards that did not react to the touch
-  if (!device) show(2, `${word}を書き込みモードにしています`);
+  const mine = async (): Promise<boolean> => sure || !isSplit() || !!item.id || (await wait<never, "yes" | "no">({ step: 2, title: `今つないでいるのは${word}ですか？`, detail: "書き込みモードのキーボードが見つかりました。" }, [{ label: `はい、${word}です`, value: "yes", main: true }, { label: "いいえ", value: "no" }], async () => null)) === "yes";
+  if (drive && !(await mine())) drive = false;
   while (!drive) {
     if (device) {
       // Somebody else put this half into its bootloader: make sure which one it is.
-      const answer: string = sure || !isSplit() || item.id ? "yes" : await wait<never, "yes" | "no">({ step: 2, title: `今つないでいるのは${word}ですか？`, detail: "書き込みモードのキーボードが見つかりました。" }, [{ label: `はい、${word}です`, value: "yes", main: true }, { label: "いいえ", value: "no" }], async () => null);
-      if (answer === "yes") break;
+      if (await mine()) break;
       device = null;
     }
+    if (!byHand) {
+      // The bootloader waits for a cable for 3 seconds only and then starts the old firmware
+      // again. So the cable comes first, and only a keyboard seen on it is asked to switch.
+      if (!(await onTheCable())) {
+        const plugged: UsbDevice | "cable" | "stuck" | "late" = await wait<UsbDevice | "cable", "stuck">(
+          { step: 2, title: `${word}をケーブルで${machine}につないでください`, detail: `${word}の電源を入れて、ケーブルをさします。つながると、あとは自動で進みます。最後までさしたままにしてください。` },
+          [{ label: "さしても進まないとき", value: "stuck" }], async () => (await bootDevice()) ?? ((await onTheCable()) ? "cable" : null));
+        if (plugged === "stuck") byHand = true;
+        else if (typeof plugged === "object") { device = plugged; sure = true; }
+        continue;
+      }
+      show(2, `${word}を書き込みモードにしています`, `ケーブルはさしたままにしてください。${allow}`);
+      if (asked++ < 2 && await askBootloader()) {
+        const found = await wait<UsbDevice, never>({ step: 2, title: `${word}を書き込みモードにしています`, detail: "切り替わるのを待っています。ケーブルはさしたままにしてください。" }, [], bootDevice, 25);
+        if (typeof found === "object") { device = found; sure = true; }
+      } else byHand = late = true;
+      continue;
+    }
+    // A half that was just written is still on the cable and is not the one to touch.
     const cable: UsbDevice | null = await cableKeyboard();
-    const sent: boolean = !late && item.central && !(await bootDevice()) && await askBootloader();
-    const touch = cable && !silent.has(cable.name);
-    const answer: UsbDevice | "drive" | "again" | "touch" | "moved" | "late" = await wait<UsbDevice | "moved", "drive" | "again" | "touch">(sent
-      ? { step: 3, title: `${word}にケーブルをさしてください`, detail: `${machine}とつなぐと、自動で書き込みます。もうさしてあるときは、そのまま待ってください。` }
-      : { step: 2, title: `${word}を書き込みモードにして、ケーブルでつないでください`, detail: `${flashing.some((f) => f.done) && !cable ? "書き終わった手のケーブルを抜きます。" : ""}${late ? "書き込みモードがまだ見つかりません。ケーブルをさして、" : silent.size ? "書き込みモードになりませんでした。このFWは対応していないようです。" : ""}${bootloaderKey(side)}リセットボタンを素早く2回押します。つながると、自動で書き込みます。` },
-      [...(!sent && touch ? [{ label: "リセットを押さずに試す（対応FWだけ）", value: "touch" as const }] : []), ...(item.central && !sent ? [{ label: "もう一度、自動で切り替える", value: "again" as const }] : []), { label: "進まないとき：ドライブで書き込む", value: "drive" }],
-      async () => (await bootDevice()) ?? (!sent && (await cableKeyboard())?.name !== cable?.name ? "moved" : null), sent ? 40 : Infinity);
-    late = answer === "late";
+    const touch = cable && !silent.has(cable.name) && !written.has(cable.name) && canTouch();
+    const answer: UsbDevice | "drive" | "again" | "touch" | "moved" | "late" = await wait<UsbDevice | "moved", "drive" | "again" | "touch">(
+      { step: 2, title: `${word}を書き込みモードにして、ケーブルでつないでください`, detail: `${flashing.some((f) => f.done) ? "書き終わった手のケーブルを抜きます。" : ""}${late ? "自動では切り替わりませんでした。" : silent.size ? "書き込みモードになりませんでした。このFWは対応していないようです。" : ""}${word}にケーブルをさして、${bootloaderKey(side)}リセットボタンを素早く2回押します。リセットボタンは、USB端子の横の小さなボタンです。つながると、自動で書き込みます。` },
+      [...(touch ? [{ label: "リセットを押さずに試す（対応FWだけ）", value: "touch" as const }] : []), ...(item.central ? [{ label: "もう一度、自動で切り替える", value: "again" as const }] : []), { label: "進まないとき：ドライブで書き込む", value: "drive" }],
+      async () => (await bootDevice()) ?? ((await cableKeyboard())?.name !== cable?.name ? "moved" : null));
     if (answer === "drive") drive = true;
+    else if (answer === "again") { byHand = late = false; asked = 0; }
     else if (answer === "touch") {
       show(2, "書き込みモードに切り替えています", allow);
-      const problem = await usb.touch(cable!);
-      if (problem) throw new FlowError(problem);
-      for (let i = 0; i < 30 && !device; i++) { device = await bootDevice(); if (!device) await sleep(400); }
+      // What went wrong matters less than the way on: the reset button always works.
+      if (!(await usb.touch(cable!))) for (let i = 0; i < 30 && !device; i++) { device = await bootDevice(); if (!device) await sleep(400); }
       if (!device) silent.add(cable!.name);
     } else if (typeof answer === "object") { device = answer; sure = true; }
   }
@@ -1631,6 +1675,7 @@ async function flash(): Promise<void> {
   }
   const id = device?.serial && !drive ? await writeSerial(device, item, image, word) : await writeDrive(item, word);
   const seen = await restarted(word);
+  for (const d of await usb.list()) written.add(d.name);
   flashing = flashing.map((f) => (f.file === item.file ? { ...f, done: true, seen } : f));
   const job = info.job!;
   setVersion(side, { sha: job.commit ?? "", title: job.title ?? item.file, time: job.time ?? "", checked: false, id: id || info.versions?.[side]?.id });
@@ -1649,7 +1694,7 @@ async function flash(): Promise<void> {
 async function writeSerial(device: UsbDevice, item: Flash, image: FirmwareImage, word: string): Promise<string> {
   show(3, `${word}に書き込みます`, allow);
   let line: Awaited<ReturnType<Usb["open"]>>;
-  try { line = await usb.open(device); } catch (e) { throw new FlowError(message(e)); }
+  try { line = await usb.open(device); } catch (e) { throw new WriteError(`${message(e)}。ケーブルをさしたまま、リセットボタンを素早く2回押してから「もう一度書き込む」を押してください。`); }
   try {
     const wrong = isSplit() && line.id && info.versions?.[other(half(item.central))]?.id === line.id;
     if (wrong) throw new FlowError(`つながっているのは${sideWord(other(half(item.central)))}です。${word}につなぎ替えてください。何も書き込んでいません。`);
@@ -1666,7 +1711,7 @@ async function writeSerial(device: UsbDevice, item: Flash, image: FirmwareImage,
     });
   } catch (e) {
     if (e instanceof FlowError) throw e;
-    throw new FlowError(`書き込みが止まりました。${message(e)}。${word}は書き込みモードのままなので、「もう一度書き込む」でやり直せます。`);
+    throw new WriteError(`書き込みが止まりました。${message(e)}。${word}は書き込みモードのままなので、「もう一度書き込む」でやり直せます。また止まるときは、リセットボタンを素早く2回押してからやり直してください。`);
   } finally { await line.close().catch(() => {}); }
   return line.id;
 }

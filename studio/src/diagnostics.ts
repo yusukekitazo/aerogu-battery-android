@@ -1,7 +1,7 @@
 // What the keyboard knows about its own health. Reads only, but for the log of
 // crashes, which can be cleared when the user asks for it.
 import type { ByteTransport } from "./guard";
-import { modules, type Modules } from "./bootloader";
+import { modules, Silent, type Modules } from "./bootloader";
 import { bytesField, fields, varintField } from "./wire";
 
 const part = (m: Uint8Array | null | undefined, no: number) => m ? fields(m).find((f) => f.no === no)?.bytes : undefined;
@@ -54,9 +54,10 @@ async function incidents(m: Modules, source: number): Promise<Incident[] | null>
   return all.sort((a, b) => b.id - a.id);
 }
 
-/** Null when the firmware has none of these modules. */
+/** Null when the firmware has none of these modules; throws Silent when nothing answers. */
 export async function readHealth(transport: ByteTransport, timeoutMs = 8000): Promise<Health | null> {
   const m = await modules(transport, timeoutMs);
+  if (!m.answered) throw new Silent();
   const info = part(await m("zmk__device_info")?.(bytesField(1, [])), 2);
   if (!info && !m("cormoran__watchdog")) return null;
   const build = part(info, 1), hardware = part(info, 2);

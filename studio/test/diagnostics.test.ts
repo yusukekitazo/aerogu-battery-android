@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { preferUsb, readConnections, selectHost } from "../src/bootloader";
+import { preferUsb, readConnections, selectHost, Silent } from "../src/bootloader";
 import { bounced, clearIncidents, openSwitches, readHealth, resetText } from "../src/diagnostics";
 import { keyboard } from "./keyboard";
 
@@ -58,4 +58,10 @@ test("the crash log is cleared only on its own request", async () => {
   assert.equal(await clearIncidents(k.t), true);
   assert.equal(k.state.cleared, true);
   assert.deepEqual(k.unpaired, []);
+});
+
+test("no answer at all is told apart from firmware without the modules", async () => {
+  const mute = () => { const c = new AbortController(); return { label: "x", abortController: c, readable: new ReadableStream<Uint8Array>(), writable: new WritableStream<Uint8Array>() }; };
+  await assert.rejects(readHealth(mute(), 50), Silent);
+  await assert.rejects(readConnections(mute(), 50), Silent);
 });

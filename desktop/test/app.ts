@@ -103,7 +103,7 @@ await page.locator(".board .k").first().click(); await page.locator(".grid").get
 check("one change", await sees(page, "反映する（1）"));
 await tap(page, "反映する（1）"); await tap(page, "1か所を反映する");
 // The right half is written first; the app asks it over Bluetooth to restart into its bootloader.
-check("asks for the cable", await sees(page, "右手にケーブルをさしてください", 60_000), await text(page)); await shot(page, "5_cable");
+check("asks for the cable", await sees(page, "右手をケーブルで", 60_000), await text(page)); await shot(page, "5_cable");
 await boot("RIGHT"); await sleep(1500); await shot(page, "6_writing");
 check("written and done", await sees(page, "完了", 120_000), await text(page)); await shot(page, "7_done");
 const size = (f: string) => readFileSync(join(FW, f)).length / 2;

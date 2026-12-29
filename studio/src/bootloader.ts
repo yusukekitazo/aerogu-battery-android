@@ -15,9 +15,14 @@ const custom = async (transport: ByteTransport, module: string, timeoutMs: numbe
 
 export interface Modules {
   (module: string): Call | undefined;
+  /** False: nothing came back at all. */
+  answered: boolean;
   /** Waits for a message the module sends by itself, until `pick` finds something in one. */
   notice<T>(module: string, pick: (payload: Uint8Array) => T | undefined, timeoutMs: number): Promise<T | null>;
 }
+
+/** Not even the list of modules came. The keyboard answers only the device it types to. */
+export class Silent extends Error {}
 
 /** The same for several modules over one connection. */
 export async function modules(transport: ByteTransport, timeoutMs: number): Promise<Modules> {
@@ -58,7 +63,8 @@ export async function modules(transport: ByteTransport, timeoutMs: number): Prom
     return true;
   };
   await writer.write(request(1, bytesField(1, [])));
-  await until(() => subsystems.size > 0, timeoutMs);
+  let answered = false;
+  await until(() => (answered = subsystems.size > 0 || answers.has(1)), timeoutMs);
   let id = 1;
   const call = (module: string): Call | undefined => {
     const index = [...subsystems].find(([, name]) => name === module)?.[0];
@@ -81,7 +87,7 @@ export async function modules(transport: ByteTransport, timeoutMs: number): Prom
     }, ms);
     return found ?? null;
   };
-  return Object.assign(call, { notice });
+  return Object.assign(call, { notice, answered });
 }
 
 /** Resolves true once the request was delivered, false when the keyboard lacks the module. */
@@ -126,6 +132,7 @@ export const readHosts = async (transport: ByteTransport, timeoutMs = 8000): Pro
 /** `usbFirst`: types over USB while both are connected; null when it cannot tell. Null when the firmware can tell nothing. Reads only. */
 export async function readConnections(transport: ByteTransport, timeoutMs = 8000): Promise<{ list: Host[]; usbFirst: boolean | null } | null> {
   const module = await modules(transport, timeoutMs), get = bytesField(1, []);
+  if (!module.answered) throw new Silent();
   const part = (m: Uint8Array | null | undefined, no: number) => m && fields(m).find((f) => f.no === no)?.bytes;
   const slots = part(await module("cormoran_ble")?.(get), 2);
   const state = part(await module("cormoran__os_detection")?.(get), 2);
