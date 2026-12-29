@@ -69,14 +69,9 @@ for n in re.findall(r'<node[^>]*>',s):
 Q
 sleep 2; shot smoke60 1; echo "TOP prefs: $(adb shell cat /data/data/$P/shared_prefs/aerogu_battery.xml | grep -oE 'widget_c[a-z]*"[^/]*' | tr '\n' ' ')"
 page2; shot home60 2
-adb shell am force-stop $P; page2; shot after_stop 2
 put() { adb shell am force-stop $P; adb shell "sed -i -E 's|<string name=\"widget_color\">[^<]*</string>|<string name=\"widget_color\">$1</string>|; s|name=\"widget_clear\" value=\"[0-9]*\"|name=\"widget_clear\" value=\"$2\"|' /data/data/$P/shared_prefs/aerogu_battery.xml"; adb shell am start -W -n $P/.StudioActivity > /dev/null; sleep 6; adb shell cmd uimode night yes; sleep 1; adb shell cmd uimode night no; python3 tap.py ホーム; sleep 3; page2; }
 put '#f7f8fa' 100; shot white100 2
+put '#0c0d0f' 100; shot black100 2
 put '' 50; shot armor50 2
-put '#cdbb9a' 0; shot sand0 2
-settings; python3 tap.py 'アイコン.*'; shot icons 2; python3 tap.py 青; shot icons2 3; echo "TOP after the icon: $(top)"; echo "TOP entry: $(entry)"
-page2; python3 face.py 0; sleep 4; echo "TOP face with another icon: $(top)"
-adb shell input keyevent HOME; sleep 2; adb shell input swipe 540 1900 540 500 250; shot drawer 4; python3 tap.py 'aerogu Studio'; sleep 4; echo "TOP opened by the new icon: $(top)"; echo "TOP tasks: $(adb shell dumpsys activity activities | grep -c 'Hist .*StudioActivity')"
-settings; python3 tap.py 'アイコン.*'; sleep 1; python3 tap.py スモーク; sleep 3; echo "TOP entry: $(entry)"
-adb logcat -d | grep -E "AndroidRuntime|FATAL|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|InflateException" | head -20 | cut -c1-300
+put '#4d7295' 30; shot blue30 2
 adb emu kill
