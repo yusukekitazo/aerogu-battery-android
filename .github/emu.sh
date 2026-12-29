@@ -42,7 +42,6 @@ top() { adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|
 for t in 4×2 2×2; do python3 tap.py "$t.*"; sleep 4; python3 tap.py '(add|追加)( to home screen)?'; sleep 4; done
 adb shell input keyevent HOME; shot home 4; echo "TOP home: $(top)"
 adb logcat -c
-# The face of each widget: between the buttons and the edge. Nothing may be read, the app must come up.
 cat > face.py <<'Q'
 import re,subprocess,sys
 sh=lambda *a: subprocess.run(['adb','shell',*a],capture_output=True).stdout.decode()
@@ -53,11 +52,31 @@ for n in re.findall(r'<node[^>]*>',s):
 print('FACES',f); i=int(sys.argv[1])
 if i<len(f): b=f[i][1]; sh('input','tap',str((b[0]+b[2])//2),str(b[1]+(b[3]-b[1])//3))
 Q
-for i in 0 1; do adb shell input keyevent HOME; sleep 2; adb shell input swipe 950 1200 100 1200 200; sleep 2; python3 face.py $i; sleep 4; echo "TOP after face $i: $(top)"; done; shot opened 1
-# As it was left: go to another tab, press the face again.
-python3 tap.py コンボ; sleep 1; adb shell input keyevent HOME; sleep 2; adb shell input swipe 950 1200 100 1200 200; sleep 2; python3 face.py 0; shot again 4
-adb shell input keyevent HOME; sleep 2; adb shell input swipe 950 1200 100 1200 200; sleep 2; python3 tap.py 更新; sleep 3; echo "TOP after the refresh button: $(top)"
-adb shell input keyevent HOME; sleep 2; adb shell input swipe 950 1200 100 1200 200; sleep 2; python3 tap.py キー; sleep 4; echo "TOP after the keys button: $(top)"; shot keys 1
-adb shell input keyevent HOME; sleep 2; adb shell input swipe 540 1900 540 500 250; shot drawer 4
-adb logcat -d | grep -E "AndroidRuntime|FATAL|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|InflateException" | head -20
+
+settings() { adb shell am start -n $P/.StudioActivity -a jp.aerogu.battery.OPEN_home > /dev/null; sleep 3; python3 tap.py 設定; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; }
+page2() { adb shell input keyevent HOME; sleep 2; adb shell input swipe 950 1200 100 1200 200; sleep 2; }
+entry() { adb shell cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER | grep aerogu | tr '\n' ' '; }
+echo "TOP entry: $(entry)"
+settings; python3 tap.py 'ウィジェットの背景.*'; shot look 3
+python3 tap.py スモーク; sleep 2; adb shell input swipe 540 1500 540 700 300; sleep 1
+python3 - <<'Q'
+import subprocess,re
+sh=lambda *a: subprocess.run(['adb','shell',*a],capture_output=True).stdout.decode()
+sh('uiautomator','dump','/sdcard/u.xml'); s=sh('cat','/sdcard/u.xml')
+for n in re.findall(r'<node[^>]*>',s):
+    if 'SeekBar' in n:
+        b=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n)[1]))); print('TAP slider',b); sh('input','tap',str(int(b[0]+(b[2]-b[0])*.6)),str((b[1]+b[3])//2))
+Q
+sleep 2; shot smoke60 1; echo "TOP prefs: $(adb shell cat /data/data/$P/shared_prefs/aerogu_battery.xml | grep -oE 'widget_c[a-z]*"[^/]*' | tr '\n' ' ')"
+page2; shot home60 2
+adb shell am force-stop $P; page2; shot after_stop 2
+put() { adb shell am force-stop $P; adb shell "sed -i -E 's|<string name=\"widget_color\">[^<]*</string>|<string name=\"widget_color\">$1</string>|; s|name=\"widget_clear\" value=\"[0-9]*\"|name=\"widget_clear\" value=\"$2\"|' /data/data/$P/shared_prefs/aerogu_battery.xml"; adb shell am start -W -n $P/.StudioActivity > /dev/null; sleep 6; adb shell cmd uimode night yes; sleep 1; adb shell cmd uimode night no; python3 tap.py ホーム; sleep 3; page2; }
+put '#f7f8fa' 100; shot white100 2
+put '' 50; shot armor50 2
+put '#cdbb9a' 0; shot sand0 2
+settings; python3 tap.py 'アイコン.*'; shot icons 2; python3 tap.py 青; shot icons2 3; echo "TOP after the icon: $(top)"; echo "TOP entry: $(entry)"
+page2; python3 face.py 0; sleep 4; echo "TOP face with another icon: $(top)"
+adb shell input keyevent HOME; sleep 2; adb shell input swipe 540 1900 540 500 250; shot drawer 4; python3 tap.py 'aerogu Studio'; sleep 4; echo "TOP opened by the new icon: $(top)"; echo "TOP tasks: $(adb shell dumpsys activity activities | grep -c 'Hist .*StudioActivity')"
+settings; python3 tap.py 'アイコン.*'; sleep 1; python3 tap.py スモーク; sleep 3; echo "TOP entry: $(entry)"
+adb logcat -d | grep -E "AndroidRuntime|FATAL|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|InflateException" | head -20 | cut -c1-300
 adb emu kill
