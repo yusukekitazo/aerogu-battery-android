@@ -1,7 +1,7 @@
 // The app's screens. State lives in `s`; every change redraws the screen.
 import { connectNative, preferCable } from "./ble";
 import { builtFrom, commitOf, enterBootloader, readBuild, readPairings, type Pairing, preferUsb, readConnections, selectHost, Silent } from "./bootloader";
-import { bounced, clearIncidents, openSwitches, readHealth, type Health, type Incident, type Switch } from "./diagnostics";
+import { bounced, clearIncidents, openSwitches, readHealth, sinceStart, type Health, type Incident, type Switch } from "./diagnostics";
 import type { ByteTransport } from "./guard";
 import type { Host } from "./bootloader";
 import { BY_OS, SYSTEMS, outcome, type Command, type Hosts, type Layout } from "./hosts";
@@ -593,7 +593,7 @@ const INCIDENTS = { freeze: "固まったので再起動した", fatal: "エラ�
 /** For whoever helps with a problem. Holds no addresses and no names of paired devices. */
 function report(): string {
   const h = s.health!, d = h.device;
-  const half = (name: string, all: Incident[] | null) => [`■ ${name}の記録: ${all ? `${all.length}件` : "読めない"}`, ...(all ?? []).map((i) => `#${i.id} ${INCIDENTS[i.kind]} 起動から${duration(i.uptimeS)} ${i.detail}`)];
+  const half = (name: string, all: Incident[] | null) => [`■ ${name}の記録: ${all ? `${all.length}件` : "読めない"}`, ...(all ?? []).map((i) => `#${i.id} ${INCIDENTS[i.kind]} 起動から${sinceStart(i.uptimeS)} ${i.detail}`)];
   const chatter = s.switches?.now.flatMap((k, n) => (bounced(k) ? [`${place(n)}: ${k.presses}回中、5ms未満${k.soon[0]} 10ms未満${k.soon[1]} 20ms未満${k.soon[2]}`] : []));
   return [
     `${info.name} aerogu Studio`,
@@ -1080,7 +1080,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const line = (name: string, value: string) => el("div", { className: "row" }, el("span", null, name), el("span", { className: "value" }, value));
     const half = (name: string, all: Incident[] | null) => [el("h2", null, name), all === null ? p(name === "左手" ? "左手からは読めません。左手のFWに記録の機能が入っていないか、右手とつながっていません。" : "このFWには、記録の機能が入っていません。", "note")
       : !all.length ? p("異常の記録はありません。", "note")
-      : div("list", all.slice(0, 20).map((i) => el("div", { className: "row" }, div("names", el("span", null, INCIDENTS[i.kind]), el("div", { className: "note" }, i.detail)), el("span", null, `起動から${duration(i.uptimeS)}`))))];
+      : div("list", all.slice(0, 20).map((i) => el("div", { className: "row" }, div("names", el("span", null, INCIDENTS[i.kind]), el("div", { className: "note" }, i.detail)), el("span", null, `起動から${sinceStart(i.uptimeS)}`))))];
     const state = { "": "今の状態です。", reading: "キーボードから読んでいます", failed: `今は読めません。キーボードを${machine}につないでください。`, missing: "このキーボードのFWには、診断の機能が入っていません。", silent: silentText() }[s.healthState];
     return [
       back({ at: "settings" }, "診断"),

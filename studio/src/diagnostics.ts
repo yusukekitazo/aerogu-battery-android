@@ -18,6 +18,12 @@ export interface Health { device: Device | null; /** Null: that half cannot be a
 const RESETS = ["リセットボタン", "ソフトウェアによる再起動", "電圧の低下", "電源を入れた", "見張りタイマー（固まった）", "デバッガー", "セキュリティ", "スリープからの復帰", "CPUの停止"];
 export const resetText = (bits: number) => RESETS.filter((_, i) => Math.floor(bits / 2 ** i) % 2);
 
+/** To the second: which timer had just fired tells what stopped the keyboard, and "5 minutes" hides it. */
+export function sinceStart(sec: number): string {
+  const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60;
+  return sec < 60 ? `${sec}秒` : `${sec}秒（${h ? `${h}時間` : ""}${m}分${s}秒）`;
+}
+
 const KINDS = ["freeze", "fatal", "reset"] as const;
 function incident(m: Uint8Array): Incident {
   const kind = KINDS[num(m, 3)] ?? "reset";
