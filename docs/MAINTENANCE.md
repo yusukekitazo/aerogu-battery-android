@@ -41,6 +41,8 @@ AEROGU_FW=<本物の.uf2が4つ入ったフォルダ> bash tools/e2e/run.sh
 
 `desktop/test/run.sh` と、Actionsの「Mac and Windows」。版は `desktop/package.json` の `version`。確かめ方と配り方は [PORTING.md](PORTING.md)。`main` にpushすると、`desktop-v<版>` のお試し版としてReleasesに出る。同じ版が公開済みなら何も出さない。
 
+Macの検査が始まらないまま15分で打ち切られるとき（"not acquired by Runner"）は、GitHubのその種類のMacが混んでいる。`.github/workflows/desktop.yml` の `macos-26` を、ほかの種類に替えて枝で試す。2026-12-29は、macos-15が何度やり直しても始まらず、macos-26はすぐ動いた。macos-14はもう使えない。
+
 ### エミュレーター
 
 `emu-check` ブランチにpushすると、Actionsの「Emulator check」がAndroid 15で、アプリの画面と全ウィジェットを撮る。`emu-check` にだけ `.github/emu.sh` `.github/seed.json` `.github/workflows/emu.yml` があり、`main` には入れない。控えは `tools/emulator/`。
