@@ -160,7 +160,7 @@ const chip = (text: string, tone = "") => el("span", { className: `chip ${tone}`
 /** Which connection a screen needs. Told every time: the two are easily mixed up. */
 const byCable = () => div("via usb", el("b", null, "USBケーブルが必要"), p("FWの書き込みは、Bluetoothではできません。", "note"));
 const byBluetooth = () => (info.system
-  ? div("via", el("b", null, onCable() ? "USBケーブルで読みます" : "Bluetoothで読みます"), p("読んでいる間は、ケーブルを抜き差ししないでください。", "note"))
+  ? div("via", el("b", null, onCable() ? "USBケーブルで読みます" : "Bluetoothでも、USBケーブルでも読めます"), p("読んでいる間は、ケーブルを抜き差ししないでください。", "note"))
   : div("via", el("b", null, "Bluetoothで読みます"), p("USBケーブルは不要です。さしてあると読めないことがあるので、先に抜いてください。読んでいる間は、抜き差ししないでください。", "note")));
 const back = (to: Screen, title: string) => div("top sub-page", btn(svg('<path d="M15 5l-7 7 7 7"/>'), () => go(to), "back", { "aria-label": "戻る" }), el("h1", null, title));
 
