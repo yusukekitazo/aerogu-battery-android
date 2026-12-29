@@ -7,7 +7,7 @@ adb install app/build/outputs/apk/debug/app-debug.apk | tail -1
 adb shell pm grant $P android.permission.BLUETOOTH_CONNECT
 shot() { sleep $2; adb exec-out screencap -p > $1.png; convert $1.png -resize 45% -quality 60 $1.jpg; echo "IMG $1 $(base64 -w0 $1.jpg)"; }
 which convert || sudo apt-get install -y -q imagemagick > /dev/null
-adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main 3
+adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main 12
 adb shell am force-stop $P
 python3 - > prefs.xml <<'P'
 import json,time,math
@@ -31,7 +31,7 @@ adb push prefs.xml /data/local/tmp/p.xml > /dev/null
 U=$(adb shell stat -c %U:%G /data/data/$P | tr -d '\r')
 adb shell "mkdir -p /data/data/$P/shared_prefs; cp /data/local/tmp/p.xml /data/data/$P/shared_prefs/aerogu_battery.xml; chown -R $U /data/data/$P/shared_prefs; restorecon -R /data/data/$P"
 adb logcat -c
-adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main2 3
+adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main2 12; adb logcat -d | grep -iE 'chromium|AndroidRuntime|WebView|aerogu' | tail -40 | cut -c1-300 | sed 's/^/LOG /'
 python3 tap.py 設定; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; python3 tap.py 'ウィジェットを追加.*'; sleep 2
 top() { adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -s ' '; }
 for t in 4×2 2×2; do python3 tap.py "$t.*"; sleep 4; python3 tap.py '(add|追加)( to home screen)?'; sleep 4; done
