@@ -9,6 +9,7 @@ import { zipSync } from "fflate";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { bootloader } from "../../studio/test/bootloader";
 import { keyboard } from "../../studio/test/keyboard";
+import { deframer, fields } from "../../studio/src/wire";
 import { pty } from "./pty";
 
 const FW = process.env.AEROGU_FW ?? "", OUT = "test/out", B = "../studio/test/boards/aerogu34/";
@@ -48,9 +49,16 @@ await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
 
 // --- the cable ---
 const plug = (list: object[]) => writeFileSync(PORTS, JSON.stringify(list));
-async function running() {
+/** `restart`: called when it is asked for its bootloader. */
+async function running(restart?: () => void) {
   const { t } = keyboard(KEYMAP), w = t.writable.getWriter();
-  const port = await pty((b) => void w.write(b));
+  const see = deframer((m) => {
+    const call = fields(m)[1], r = call?.no === 100 ? fields(call.bytes!)[0] : null;
+    if (r?.no !== 2) return;
+    const [module, payload] = fields(r.bytes!);
+    if (module.value === 3 && fields(payload.bytes!)[0].no === 2) restart?.();
+  });
+  const port = await pty((b) => { see(b); void w.write(b); });
   void (async () => { for await (const b of t.readable as any) port.say(b); })();
   plug([{ path: port.path, vendorId: "1d50", productId: "615e", serialNumber: "RUN" }]);
   return port;
@@ -102,9 +110,11 @@ check("nothing is cut off at the side", !(await sideways(page)).length, await si
 await page.locator(".board .k").first().click(); await page.locator(".grid").getByText("Z", { exact: true }).click(); await sleep(300);
 check("one change", await sees(page, "反映する（1）"));
 await tap(page, "反映する（1）"); await tap(page, "1か所を反映する");
-// The right half is written first; the app asks it over Bluetooth to restart into its bootloader.
+// The cable first: only then is the right half asked to restart into its bootloader.
 check("asks for the cable", await sees(page, "右手をケーブルで", 60_000), await text(page)); await shot(page, "5_cable");
-await boot("RIGHT"); await sleep(1500); await shot(page, "6_writing");
+let switched = 0;
+const right = await running(() => { switched++; plug([]); right.unplug(); setTimeout(() => void boot("RIGHT"), 700); });
+check("the cable is enough: it switches by itself", await sees(page, "右手に書き込んでいます", 60_000), await text(page)); check("asked once", switched === 1, switched); await shot(page, "6_writing");
 check("written and done", await sees(page, "完了", 120_000), await text(page)); await shot(page, "7_done");
 const size = (f: string) => readFileSync(join(FW, f)).length / 2;
 check("the whole right firmware arrived", written.length === 1 && written[0].id === "RIGHT" && Math.abs(written[0].bytes - size("aerogu34_right.uf2")) <= 256, [written, size("aerogu34_right.uf2")]);

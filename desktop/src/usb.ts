@@ -6,6 +6,8 @@ import { SerialPort } from "serialport";
 export interface PortInfo { path: string; vendorId?: string; productId?: string; serialNumber?: string; pnpId?: string; locationId?: string }
 type Answer = { error?: string; id?: string; data?: string };
 const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
+/** With half a second in between: about 5 seconds. */
+const OPEN_AGAIN = 10;
 const LOST = "USBの接続が切れました";
 
 /** A keyboard can have several ports: the first one is the one that talks. */
@@ -39,7 +41,11 @@ export class UsbLink {
   private known = new Map<string, PortInfo>();
   private seen = 0;
   private name = "";
-  constructor(private ports: () => Promise<PortInfo[]> = SerialPort.list) {}
+  constructor(
+    private ports: () => Promise<PortInfo[]> = SerialPort.list,
+    private make = (path: string, baudRate: number) => new SerialPort({ path, baudRate, autoOpen: false }),
+    private pause = 500,
+  ) {}
 
   async list() {
     const all = firstPorts(await this.ports().catch(() => []));
@@ -53,8 +59,17 @@ export class UsbLink {
     const info = this.known.get(name);
     if (!info) return { error: "キーボードが抜かれました" };
     // On a Mac "cu" is the side for calling out; "tty" would wait for a call.
-    const port = new SerialPort({ path: name.replace(/^\/dev\/tty\./, "/dev/cu."), baudRate, autoOpen: false });
-    const wrong = await new Promise<Error | null>((ok) => port.open((e) => ok(e ?? null)));
+    const port = this.make(name.replace(/^\/dev\/tty\./, "/dev/cu."), baudRate);
+    const attempt = () => new Promise<Error | null>((ok) => port.open((e) => ok(e ?? null)));
+    // A board that has just restarted is listed before the system is done setting it up.
+    // A running keyboard is not worth the wait: there is Bluetooth, and another app may have it for long.
+    const again = info.vendorId?.toLowerCase() === "1d50" ? 0 : OPEN_AGAIN;
+    let wrong = await attempt();
+    for (let i = 0; wrong && i < again; i++) {
+      await wait(this.pause);
+      if (!(await this.list()).some((p) => p.name === name)) return { error: "キーボードが抜かれました" };
+      wrong = await attempt();
+    }
     if (wrong) return { error: "USBを開けませんでした。ほかのアプリやブラウザで、このキーボードを開いていたら閉じてください" };
     this.port = port; this.got = []; this.seen = Date.now(); this.name = name;
     port.on("data", (b: Buffer) => { if (this.port === port) { this.got.push(b); this.wake(); } });

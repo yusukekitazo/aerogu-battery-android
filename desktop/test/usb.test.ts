@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { SerialPort } from "serialport";
 import { serialDfu, uf2ToImage } from "../../studio/src/firmware";
 import { Usb } from "../../studio/src/usb";
 import { bootloader, uf2 } from "../../studio/test/bootloader";
@@ -52,4 +53,26 @@ test("reading waits, gives what came, and notices an unplugged cable", { skip: p
   for (let i = 0; i < 30 && !gone; i++) gone = (await link.read(100)).error;
   assert.ok(gone); assert.ok((await link.write(Uint8Array.of(1))).error);
   await link.close();
+});
+
+test("a board that has just restarted is opened again until the system is ready", { skip: process.platform === "win32" }, async () => {
+  const port = await pty(() => {}), tries: string[] = [];
+  let ready = 4, plugged = true, vendorId = "2886";
+  const link = new UsbLink(async () => (plugged ? [{ path: port.path, vendorId, productId: "0045", serialNumber: "R" }] : []), (path, baudRate) => {
+    const real = new SerialPort({ path, baudRate, autoOpen: false }), open = real.open.bind(real);
+    real.open = (done) => { tries.push(path); if (tries.length < ready) done?.(new Error("Access denied")); else open(done); };
+    return real;
+  }, 5);
+  assert.deepEqual(await link.open(port.path), { id: "R" });
+  assert.equal(tries.length, 4);
+  tries.length = 0; ready = 99;
+  assert.match((await link.open(port.path)).error!, /開けませんでした/);
+  assert.equal(tries.length, 11);
+  tries.length = 0; vendorId = "1d50"; await link.list();
+  assert.ok((await link.open(port.path)).error);
+  assert.equal(tries.length, 1, "the running keyboard is asked once");
+  tries.length = 0; vendorId = "2886"; await link.list();
+  const opening = link.open(port.path); plugged = false;
+  assert.deepEqual(await opening, { error: "キーボードが抜かれました" });
+  port.unplug();
 });
