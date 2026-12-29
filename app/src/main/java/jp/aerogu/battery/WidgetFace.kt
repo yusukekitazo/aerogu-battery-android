@@ -56,7 +56,7 @@ class FacePalette(night: Boolean, look: WidgetLook) {
     // The plate can vanish; what lies under numbers and names never does, or some wallpaper would hide them.
     private val plate = 1 - clear
     private val line = 1 - clear * .7f
-    private val glass = 1 - clear * .42f
+    private val glass = 1 - clear * .3f
     val plateHigh = veil(shade(pick("#FFFFFF", "#3A4149"), Color.WHITE, .16f), plate)
     val plateLow = veil(shade(pick("#CCD3DA", "#20242A"), Color.BLACK, .2f), plate)
     val edge = veil(shade(pick("#7F8A95", "#0B0D0F"), Color.BLACK, .5f), line)
@@ -65,8 +65,8 @@ class FacePalette(night: Boolean, look: WidgetLook) {
     val screen = veil(shade(pick("#E6EBEF", "#0C1013"), ground, .78f), glass)
     val screenRim = veil(shade(pick("#AAB4BE", "#3F4852"), if (dark) Color.WHITE else Color.BLACK, .22f), line)
     val text = pick("#1A2025", "#EEF3F7")
-    val sub = pick("#57626D", "#97A3AF")
-    val dim = pick("#98A3AE", "#5D6873")
+    val sub = if (clear == 0f) pick("#57626D", "#97A3AF") else pick("#39424B", "#C6CFD8")
+    val dim = if (clear == 0f) pick("#98A3AE", "#5D6873") else pick("#6C7680", "#8E99A4")
     val on = pick("#0FA06C", "#6CF0B4")
     val off = pick("#CBD3DA", "#1F282D")
     val low = pick("#D3352A", "#FF5B4C")
@@ -78,11 +78,11 @@ class FacePalette(night: Boolean, look: WidgetLook) {
     val keyLow = veil(shade(pick("#D9DFE5", "#2C323A"), ground, if (dark) .3f else .5f), glass)
     val keyRim = veil(shade(pick("#FFFFFF", "#6D7883"), Color.WHITE, .4f), line)
 
-    /** Letters right on the plate, and the glow that keeps them readable on any wallpaper. */
+    /** Letters right on the plate. When that is clear, they get a strip of the inner plates beneath them. */
     val plain = tint == null && clear == 0f
     val plateText = if (plain) text else if (dark) Color.WHITE else Color.parseColor("#101418")
     val plateSub = if (plain) sub else plateText
-    val glow = if (clear == 0f) 0 else veil(ground, min(1f, clear * 2))
+    val strip = if (clear == 0f) 0 else veil(shade(pick("#E6EBEF", "#0C1013"), ground, .78f), min(.75f, clear * 1.5f))
 
     private fun mix(a: Int, b: Int, part: Float): Int {
         val at = { shift: Int -> ((a shr shift and 255) * (1 - part) + (b shr shift and 255) * part).roundToInt() shl shift }
@@ -203,8 +203,12 @@ class WidgetFace(context: Context, night: Boolean, look: WidgetLook) {
         t: String, x: Float, y: Float, size: Float, color: Int,
         align: Paint.Align = Paint.Align.LEFT, strong: Boolean = false
     ): Float {
-        if (c.glow != 0) paint.setShadowLayer(3f, 0f, 0f, c.glow)
-        return text(t, x, y, size, color, align, strong).also { paint.clearShadowLayer() }
+        if (c.strip != 0) {
+            val width = measure(t, size, strong)
+            val left = if (align == Paint.Align.RIGHT) x - width else x
+            poly(cut(left - 4, y - size * .95f, left + width + 4, y + size * .32f, 3f, 1f), fill = c.strip)
+        }
+        return text(t, x, y, size, color, align, strong)
     }
 
     private fun measure(t: String, size: Float, strong: Boolean): Float {
