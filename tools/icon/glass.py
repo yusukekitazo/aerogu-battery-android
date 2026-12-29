@@ -1,4 +1,4 @@
-"""White logo on frosted glass: the launcher icon of the Android app.
+"""White logo on smoked glass: the launcher icon of the Android app.
 python3 tools/icon/glass.py   (needs Pillow, playwright and Chrome)
 The keys stand where they stand on the real aerogu34 (mm, the same numbers as scene.py and both.py).
 Android paints a transparent icon background black, so the glass is a picture, not real transparency."""
@@ -23,15 +23,15 @@ def logo(case, scale=.325):  # 108 x 108 dp; a round mask shows the middle 72, 6
 
 svg = lambda body: f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="432" height="432">{body}</svg>'
 GLASS = svg('''<defs>
-<linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9dbbd1"/><stop offset=".5" stop-color="#6786a3"/><stop offset="1" stop-color="#3f5873"/></linearGradient>
-<filter id="s" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="11"/></filter>
+<linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b6f75"/><stop offset=".5" stop-color="#3a3d42"/><stop offset="1" stop-color="#1b1d20"/></linearGradient>
+<filter id="s" color-interpolation-filters="sRGB" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="11"/></filter>
 <linearGradient id="h" x1="0" y1="0" x2=".55" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".42"/><stop offset=".5" stop-color="#fff" stop-opacity=".10"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
 <filter id="n"><feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="4"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  .5 0 0 0 -.2"/></filter></defs>
 <rect width="108" height="108" fill="url(#b)"/>
-<g filter="url(#s)"><circle cx="86" cy="30" r="16" fill="#dfe9f7" opacity=".5"/><circle cx="26" cy="80" r="19" fill="#4fc3b0" opacity=".5"/><circle cx="80" cy="86" r="16" fill="#2b3f63" opacity=".7"/><circle cx="28" cy="24" r="15" fill="#e4f1fa" opacity=".6"/></g>
+<g filter="url(#s)"><circle cx="86" cy="30" r="16" fill="#c9ccd1" opacity=".28"/><circle cx="26" cy="80" r="19" fill="#8d9197" opacity=".30"/><circle cx="80" cy="86" r="16" fill="#08090a" opacity=".6"/><circle cx="28" cy="24" r="15" fill="#f2f3f5" opacity=".34"/></g>
 <rect width="108" height="108" filter="url(#n)" opacity=".16"/>
 <path d="M0 0H108V30L0 72Z" fill="url(#h)"/><path d="M0 84L108 42V49L0 91Z" fill="#fff" opacity=".10"/>''')
-FRONT = svg('<defs><filter id="d" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy=".9" stdDeviation="1.1" flood-color="#14263a" flood-opacity=".45"/></filter></defs><g filter="url(#d)">' + logo(.38) + "</g>")
+FRONT = svg('<defs><filter id="d" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy=".9" stdDeviation="1.1" flood-color="#000" flood-opacity=".45"/></filter></defs><g filter="url(#d)">' + logo(.38) + "</g>")
 MONO = svg(logo(.35))
 
 with sync_playwright() as pw:

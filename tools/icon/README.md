@@ -1,4 +1,4 @@
-Androidのアイコンは `glass.py`（すりガラスと白いロゴ）が全部の大きさを作る。
+Androidのアイコンは `glass.py`（スモークガラスと白いロゴ）が全部の大きさを作る。
 
 以下はMac・Windowsのアイコンの元。`icon512.png` が完成品、`scene.py` と `both.py` がBlender（`pip install bpy`）での描画。
 
