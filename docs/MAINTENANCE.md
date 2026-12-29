@@ -35,6 +35,12 @@ AEROGU_FW=<本物の.uf2が4つ入ったフォルダ> bash tools/e2e/run.sh
 
 `AEROGU_FW` には、キーボードのリポジトリの `firmware/` か、ビルド結果の `firmware` を展開したものを使う。画像は `tools/e2e/out/` に出る。`ui6.py` は失敗したときの動きの検査で、`FAIL` が出たら直す。最後に `ALL DONE` と出ても、各行の内容と画像は目で見る。
 
+`picker.ts` の選択肢を増やしたら、全部をマクロに入れたキーマップを `Project` で作り、本物のFWをビルドして確かめる。
+
+### Mac と Windows
+
+`desktop/test/run.sh` と、Actionsの「Mac and Windows」。版は `desktop/package.json` の `version`。確かめ方と配り方は [PORTING.md](PORTING.md)。`main` にpushすると、`desktop-v<版>` のお試し版としてReleasesに出る。同じ版が公開済みなら何も出さない。
+
 ### エミュレーター
 
 `emu-check` ブランチにpushすると、Actionsの「Emulator check」がAndroid 15で、アプリの画面と全ウィジェットを撮る。`emu-check` にだけ `.github/emu.sh` `.github/seed.json` `.github/workflows/emu.yml` があり、`main` には入れない。控えは `tools/emulator/`。

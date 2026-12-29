@@ -32,3 +32,17 @@ test("a stored binding is reported; new macros cannot be tried; a locked keyboar
   await locked.clearStored();
   assert.equal(other.log.at(-1), 304);
 });
+
+test("keys pressed on the keyboard are heard, with the layer they were pressed on", async () => {
+  const k = keyboard(source), heard: string[] = [];
+  const live = new Live(guard(k.t, () => assert.fail("refused")));
+  await live.load(source);
+  k.press(4);
+  await live.stream((p) => heard.push(`${live.layer}:${p}`));
+  k.press(4);
+  k.press(0);
+  k.press(12, 3);
+  k.press(7, 0);
+  await live.tryKey(0, 1, "&kp B", source);
+  assert.deepEqual(heard, ["0:4", "0:0", "3:12", "0:7"], "once each, nothing before it was asked for");
+});

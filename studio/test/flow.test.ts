@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { centralFile, commitFiles, firmwareArtifact, FlowError, listKeymaps, listRepos, loadProject, otherFile, selectable, waitForBuild, type Github } from "../src/flow";
+import { centralFile, commitFiles, concernsOnly, firmwareArtifact, FlowError, listKeymaps, listRepos, loadProject, otherFile, selectable, waitForBuild, type Github } from "../src/flow";
 
 const ok = (o: unknown) => ({ status: 200, body: JSON.stringify(o) });
 const repo = { full_name: "y/zmk-keyboard-aerogu34", default_branch: "main" };
@@ -99,4 +99,15 @@ test("a lost answer from GitHub does not end in a second commit or a false confl
   assert.deepEqual(again.entries, (await loadProject(git.gh, target)).entries);
   git.state.push({ "config/aerogu34.keymap": "someone else\n" });
   await assert.rejects(commitFiles(git.gh, target, wanted, entries, "x"), /ほかで変更/);
+});
+
+test("a change that concerns only the half with the keymap", async () => {
+  const f = (filename: string, patch = "@@ -1 +1 @@\n-a\n+b", status = "modified") => ({ filename, status, patch });
+  const only = (files: object[] | undefined, status = "ahead") => concernsOnly(async (_, path) => { assert.equal(path, "/repos/y/z/compare/a...b"); return ok({ status, files }); }, "y/z", "a", "b", "right");
+  const added = f("config/west.yml", "@@ -16,6 +16,9 @@ manifest:\n   projects:\n+    - name: zmk-layout-shift\n     - name: zmk");
+  assert.equal(await only([f("config/aerogu34.keymap"), f("config/aerogu34_right.conf"), f("README.md"), added]), true);
+  for (const bad of ["config/aerogu34_left.conf", "config/aerogu34.conf", "boards/shields/aerogu34/aerogu34.dtsi", "build.yaml", "config/west.yml"]) assert.equal(await only([f(bad)]), false, bad);
+  assert.equal(await only([{ filename: "config/west.yml", status: "modified" }]), false, "too long to show");
+  assert.equal(await only([f("config/aerogu34.keymap")], "diverged"), false);
+  assert.equal(await only(undefined), false);
 });

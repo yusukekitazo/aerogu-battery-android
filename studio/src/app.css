@@ -39,7 +39,7 @@ main > * { flex: none; }
 .top.sub-page { justify-content: flex-start; }
 .top.sub-page h1 { font-size: 20px; }
 .top.brand { justify-content: flex-start; gap: 14px; }
-.app-icon { flex: none; width: 52px; height: 52px; border-radius: 13px; background: url("./icon.png") center / cover; }
+.app-icon { flex: none; width: 52px; height: 52px; border-radius: 13px; background: url("./icon.png") center / cover; } .app-icon.glass { background-image: url("./icon-android.png"); }
 .eyebrow { font: 700 11px/1.4 var(--font); letter-spacing: .2em; color: var(--muted); text-transform: uppercase; }
 .lead, .note { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .back { flex: none; width: 44px; padding: 0; display: grid; place-items: center; }
@@ -100,6 +100,8 @@ main > * { flex: none; }
 .row > :last-child { color: var(--muted); text-align: right; } .row .names { flex: 1; min-width: 0; overflow-wrap: anywhere; } button.names { border: 0; background: none; padding: 0; text-align: left; }
 .row .size { flex: none; width: 44px; font: 500 16px/1.4 var(--mono); } .row .size + .names { text-align: left; }
 .caps { display: flex; flex-wrap: wrap; gap: 5px; } .caps span { min-width: 32px; min-height: 32px; padding: 0 7px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 4px; background: var(--ground); font-size: 13px; font-weight: 500; }
+.two { display: flex; flex-wrap: wrap; gap: 8px; }
+.ball-area { position: relative; height: 200px; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; cursor: crosshair; background: var(--ground) repeating-linear-gradient(0deg, var(--line) 0 1px, transparent 1px 40px); touch-action: none; } .dot { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px; border-radius: 50%; background: var(--accent); pointer-events: none; }
 .slide { display: block; } .slide span { display: flex; justify-content: space-between; align-items: baseline; } .slide b { font: 500 18px/1.4 var(--mono); } input[type=range] { width: 100%; height: 40px; margin: 0; accent-color: var(--text); }
 .switch { flex: none; width: 46px; height: 26px; padding: 3px; border: 1px solid var(--line); border-radius: 13px; background: var(--ground); display: flex; } .switch::after { content: ""; width: 18px; height: 18px; border-radius: 9px; background: var(--muted); }
 [aria-checked=true] .switch { background: var(--text); border-color: var(--text); justify-content: flex-end; } [aria-checked=true] .switch::after { background: var(--ground); }
@@ -112,8 +114,9 @@ main > * { flex: none; }
 ol { margin: 0; padding-left: 20px; } ol li { padding: 3px 0; }
 .stack { display: flex; flex-direction: column; gap: 10px; }
 
-nav { flex: none; display: flex; justify-content: center; background: var(--panel); border-top: 1px solid var(--line); padding: 4px 12px; }
-nav button { flex: 1; max-width: 150px; min-height: 54px; border: 0; background: none; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: var(--muted); }
+nav { flex: none; display: flex; justify-content: center; background: var(--panel); border-top: 1px solid var(--line); padding: 4px 6px; }
+nav button { flex: 1; max-width: 150px; min-height: 54px; border: 0; background: none; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; white-space: nowrap; color: var(--muted); }
+@media (max-width: 380px) { nav button { font-size: 10px; letter-spacing: -.03em; } }
 nav button[aria-current] { color: var(--text); font-weight: 700; }
 @media (min-width: 560px) { main { padding: 32px 24px 48px; gap: 20px; } .card { padding: 22px 28px; } .half { padding: 14px 16px; } }
 .halves.one { grid-template-columns: 1fr; }
@@ -121,3 +124,6 @@ nav button[aria-current] { color: var(--text); font-weight: 700; }
 .card.now { border-color: var(--ok); }
 .field-name { font-size: 13px; font-weight: 500; }
 .rule { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .rule .seg { flex: 0 0 150px; }
+/* With a mouse: nothing hidden at the side, and buttons that react to the pointer. */
+:root:not([data-system="Android"]) .seg { flex-wrap: wrap; }
+@media (hover: hover) and (pointer: fine) { button:hover:not(:disabled) { border-color: var(--muted); } .row:hover { color: var(--accent); } }

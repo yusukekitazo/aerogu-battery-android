@@ -1,5 +1,6 @@
-// The keyboard's USB serial port, through the app (UsbLink.kt).
+// The keyboard's USB serial port, through the app (UsbLink.kt, or desktop/src/usb.ts).
 import type { ByteTransport } from "./guard";
+import { bytesField, deframer, fields, frame, varintField } from "./wire";
 import type { DfuLine } from "./firmware";
 
 export interface UsbDevice { name: string; vid: number; pid: number; serial: boolean }
@@ -18,22 +19,27 @@ export const isKnownBoard = (d: UsbDevice) => NRF52840.includes(`${hex(d.vid)}:$
 export const isKeyboard = (d: UsbDevice) => d.vid === 0x1d50 && d.pid === 0x615e;
 
 export class Usb {
+  /** There is one port at a time: who opened it last has it, and an earlier one must not touch it any more. */
+  private turn = 0;
   constructor(private call: Call) {}
   async list(): Promise<UsbDevice[]> { return (await this.call<{ devices: UsbDevice[] }>("usbList")).devices; }
 
   /** Asks Android's permission when needed. `id` is the half's own serial number. */
   async open(d: UsbDevice): Promise<DfuLine & { id: string; close(): Promise<void> }> {
+    const turn = ++this.turn;
     const r = await this.call<{ id?: string; error?: string }>("usbOpen", { name: d.name });
     if (r.error !== undefined) throw new Error(r.error);
+    const mine = () => { if (turn !== this.turn) throw new Error("USBは別の作業で使っています"); };
     return {
       id: r.id ?? "",
-      write: async (bytes) => { const w = await this.call<{ error?: string }>("usbWrite", { data: encode(bytes) }); if (w.error) throw new Error(w.error); },
+      write: async (bytes) => { mine(); const w = await this.call<{ error?: string }>("usbWrite", { data: encode(bytes) }); if (w.error) throw new Error(w.error); },
       read: async (timeoutMs) => {
+        mine();
         const got = await this.call<{ data?: string; error?: string }>("usbRead", { timeout: Math.max(1, Math.round(timeoutMs)) });
         if (got.error) throw new Error(got.error);
         return got.data ? decode(got.data) : null;
       },
-      close: async () => { await this.call("usbClose"); },
+      close: async () => { if (turn === this.turn) await this.call("usbClose"); },
     };
   }
 
@@ -56,4 +62,39 @@ export class Usb {
     })();
     return { label: d.name, abortController, readable, writable };
   }
+}
+
+/**
+ * Studio's messages over the cable. ZMK answers only on the side it types to, so one harmless
+ * question comes first: the keyboard's name, which must be `name` unless that is null. The
+ * transport's label is the name. Null when nobody fitting answers.
+ */
+export async function cableStudio(usb: Usb, name: string | null, timeoutMs = 700): Promise<ByteTransport | null> {
+  for (const d of (await usb.list()).filter((x) => isKeyboard(x) && x.serial)) {
+    let t: ByteTransport;
+    try { t = await usb.transport(d); } catch { continue; }
+    const reader = t.readable.getReader(), writer = t.writable.getWriter();
+    let found = "";
+    // Response.request_response.core.get_device_info.name
+    const feed = deframer((m) => {
+      try {
+        let part: Uint8Array | undefined = m;
+        for (const no of [1, 3, 1, 1]) part = part && fields(part).find((f) => f.no === no)?.bytes;
+        if (part) found = new TextDecoder().decode(part);
+      } catch { /* not for us */ }
+    });
+    const timer = setTimeout(() => t.abortController.abort(), timeoutMs); // ends the reading below
+    try {
+      await writer.write(frame(Uint8Array.from([...varintField(1, 1), ...bytesField(3, varintField(1, 1))])));
+      while (!found) { const r = await reader.read(); if (r.done) break; feed(r.value); }
+    } catch { /* unplugged */ }
+    clearTimeout(timer);
+    const a = found.toLowerCase(), b = (name ?? found).toLowerCase();
+    if (found && !t.abortController.signal.aborted && (a.startsWith(b) || b.startsWith(a))) {
+      reader.releaseLock(); writer.releaseLock();
+      return { ...t, label: found };
+    }
+    t.abortController.abort();
+  }
+  return null;
 }

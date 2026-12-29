@@ -9,7 +9,9 @@ export type Command = 0 | 1 | 2;
 export type Layout = 0 | 1 | 2;
 /** The systems that can have a rule, in the order of the firmware. */
 export const SYSTEMS = ["Windows", "Mac・iPhone", "Android"];
-export interface Hosts { command: Command[]; jis: Layout[]; osJis: boolean[] }
+/** `first`: the layer that is on while a connection is in use. 0 = none, BY_OS = as `osFirst` says. */
+export interface Hosts { command: Command[]; jis: Layout[]; osJis: boolean[]; first: number[]; osFirst: number[] }
+export const BY_OS = 255;
 export const HOSTS = 6;
 export const hostName = (i: number) => (i ? `${i}番` : "USB");
 /** Which rule belongs to a system the keyboard named; -1 without one. Over USB, Android looks like Linux. */
@@ -25,7 +27,7 @@ const INCLUDE = "#include <aerogu_host.dtsi>";
 const MODULES = [
   { name: "zmk-layout-shift", url: "https://github.com/kot149/zmk-layout-shift", revision: "48cf0ab8d322c2d04b3a1bd47431f0eeb7f4e0c9" },
   // The branch zmk-host of this app's repository.
-  { name: "zmk-aerogu-host", url: "https://github.com/yusukekitazo/aerogu-battery-android", revision: "4bc82e230eb2898b57d689ba81470d7285751212" },
+  { name: "zmk-aerogu-host", url: "https://github.com/yusukekitazo/aerogu-battery-android", revision: "95ed646dcaf9ca977c6a565abff5b40ca0469205" },
 ];
 
 const node = (keymap: string): Node | undefined => parse(keymap).children.find((n) => n.name === "&aerogu_host");
@@ -34,8 +36,8 @@ const numbers = (keymap: string, n: Node, name: string, count = HOSTS) =>
 
 export function readHosts(keymap: string): Hosts {
   const n = node(keymap);
-  if (!n) return { command: Array(HOSTS).fill(0), jis: Array(HOSTS).fill(0), osJis: SYSTEMS.map(() => false) };
-  return { command: numbers(keymap, n, "command") as Command[], jis: numbers(keymap, n, "jis") as Layout[], osJis: numbers(keymap, n, "os-jis", SYSTEMS.length).map(Boolean) };
+  if (!n) return { command: Array(HOSTS).fill(0), jis: Array(HOSTS).fill(0), osJis: SYSTEMS.map(() => false), first: Array(HOSTS).fill(0), osFirst: SYSTEMS.map(() => 0) };
+  return { command: numbers(keymap, n, "command") as Command[], jis: numbers(keymap, n, "jis") as Layout[], osJis: numbers(keymap, n, "os-jis", SYSTEMS.length).map(Boolean), first: numbers(keymap, n, "first-layer"), osFirst: numbers(keymap, n, "os-first-layer", SYSTEMS.length) };
 }
 
 /** Why this keyboard cannot have these settings, or null. */
@@ -48,11 +50,16 @@ export function hostsProblem(keymap: string, west: string | undefined): string |
 }
 
 export function writeHosts(keymap: string, west: string, h: Hosts): { keymap: string; west: string } {
-  const command = `<${h.command.join(" ")}>`, jis = `<${h.jis.join(" ")}>`, osJis = `<${h.osJis.map(Number).join(" ")}>`;
+  const command = `<${h.command.join(" ")}>`, jis = `<${h.jis.join(" ")}>`, osJis = `<${h.osJis.map(Number).join(" ")}>`, first = `<${h.first.join(" ")}>`, osFirst = `<${h.osFirst.join(" ")}>`;
   if (node(keymap)) {
     keymap = setProp(keymap, node(keymap)!, "command", command);
     keymap = setProp(keymap, node(keymap)!, "jis", jis);
-    return { keymap: setProp(keymap, node(keymap)!, "os-jis", osJis), west: addModules(west) };
+    keymap = setProp(keymap, node(keymap)!, "os-jis", osJis);
+    // Only where they are needed: an older module does not know them.
+    for (const [name, text, on] of [["first-layer", first, h.first.some(Boolean)], ["os-first-layer", osFirst, h.osFirst.some(Boolean)]] as const) {
+      if (on || value(keymap, node(keymap)!, name) !== undefined) keymap = setProp(keymap, node(keymap)!, name, text);
+    }
+    return { keymap, west: addModules(west) };
   }
   const problem = hostsProblem(keymap, west);
   if (problem) throw new Error(problem);
@@ -60,7 +67,7 @@ export function writeHosts(keymap: string, west: string, h: Hosts): { keymap: st
   const last = [...keymap.matchAll(/^#include .*(?:\r?\n|$)/gm)].at(-1)!;
   const at = last.index! + last[0].length;
   const text = [INCLUDE, "", "/* 接続先ごとの設定: USB、BT_SEL 0〜4。aerogu Studioが書き換えます */",
-    "&aerogu_host {", `    command = ${command};`, `    jis = ${jis};`, `    os-jis = ${osJis};`, "};", ""].join("\n");
+    "&aerogu_host {", `    command = ${command};`, `    jis = ${jis};`, `    os-jis = ${osJis};`, ...(h.first.some(Boolean) ? [`    first-layer = ${first};`] : []), ...(h.osFirst.some(Boolean) ? [`    os-first-layer = ${osFirst};`] : []), "};", ""].join("\n");
   return { keymap: splice(keymap, at, at, text), west: addModules(west) };
 }
 

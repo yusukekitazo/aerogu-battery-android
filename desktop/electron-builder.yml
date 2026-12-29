@@ -1,0 +1,27 @@
+# The installers. Unsigned on Windows and signed for nobody ("ad hoc") on a Mac: see docs/PORTING.md.
+appId: jp.aerogu.studio
+productName: aerogu Studio
+directories: { output: out }
+files: [dist/**, package.json, "!node_modules/**/*.{md,ts,map}", "!node_modules/**/binding.gyp"]
+npmRebuild: false
+electronLanguages: [ja, en, en-US]
+artifactName: aerogu-studio-${version}-${os}-${arch}.${ext}
+publish: null
+electronFuses: { runAsNode: false, enableNodeOptionsEnvironmentVariable: false, enableNodeCliInspectArguments: false, onlyLoadAppFromAsar: true }
+mac:
+  target: [{ target: dmg, arch: arm64 }]
+  icon: build/icon-mac.png
+  category: public.app-category.utilities
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  extraResources: [{ from: ble/target/release/aerogu-ble, to: aerogu-ble }]
+  extendInfo:
+    NSBluetoothAlwaysUsageDescription: キーボードの残量を読み、設定を変えるために使います。
+    NSRemovableVolumesUsageDescription: 書き込みモードのキーボードにFWを書き込むために使います。
+dmg: { title: aerogu Studio }
+win:
+  target: [{ target: nsis, arch: x64 }]
+  icon: build/icon-win.png
+  extraResources: [{ from: ble/target/release/aerogu-ble.exe, to: aerogu-ble.exe }]
+nsis: { oneClick: true, perMachine: false, language: "1041", deleteAppDataOnUninstall: false }

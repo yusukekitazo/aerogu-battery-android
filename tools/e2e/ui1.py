@@ -7,7 +7,7 @@ with sync_playwright() as pw:
     a.tap('マクロ'); a.shot('macros'); a.pg.locator('.row').first.click(); a.shot('macro')
     a.tap('ボール'); a.shot('ball')
     a.pg.locator('input[type=range]').first.fill('2000'); a.tap('ホーム'); a.shot('home2')
-    a.tap('スリープ'); a.shot('sleep'); a.tap('30分'); a.pg.locator('nav button').first.click(); a.tap('FWに反映する',False); a.shot('review'); print(a.text())
+    a.tap('設定'); a.tap('スリープ'); a.shot('sleep'); a.tap('30分'); a.pg.locator('nav button').first.click(); a.tap('FWに反映する',False); a.shot('review'); print(a.text())
     a.tap('か所を反映する',False); a.pg.wait_for_timeout(1500); a.shot('p1'); print(a.text())
     print(a.errs, a.commits, len(a.commits))
     import difflib

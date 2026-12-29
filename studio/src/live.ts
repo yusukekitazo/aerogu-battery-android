@@ -23,6 +23,8 @@ export class Live {
     this.writer = transport.writable.getWriter();
     const feed = deframer((m) => {
       const reply = get(m, 1)?.bytes; // the rest are notifications
+      const event = [2, 100, 1].reduce<Uint8Array | undefined>((x, no) => get(x, no)?.bytes, m);
+      if (event && this.streaming >= 0 && (get(event, 1)?.value ?? 0) === this.streaming) this.heard(get(event, 2)?.bytes);
       if (reply) this.waiting.get(get(reply, 1)?.value ?? 0)?.(reply);
     });
     void (async () => {
@@ -66,6 +68,27 @@ export class Live {
     const next = this.queue.then(run, run);
     this.queue = next.catch(() => {});
     return next;
+  }
+
+  private streaming = -1;
+  private pressed: (position: number) => void = () => {};
+  /** The highest layer that is on, as far as the keyboard has told. */
+  layer = 0;
+
+  /** Hears which keys are pressed on the keyboard itself, until the link closes. */
+  async stream(pressed: (position: number) => void) {
+    const list = get(await this.request(100, bytesField(1, [])), 1)?.bytes;
+    const info = list && fields(list).map((f) => f.bytes!).find((b) => text(get(b, 2)) === "zmk__input_stream");
+    if (!info) return;
+    this.pressed = pressed;
+    this.streaming = get(info, 1)?.value ?? 0;
+    await this.request(100, bytesField(2, [...varintField(1, this.streaming), ...bytesField(2, bytesField(1, []))]));
+  }
+
+  private heard(event?: Uint8Array) {
+    const layer = get(event, 2)?.bytes, key = get(event, 1)?.bytes;
+    if (layer) this.layer = get(layer, 1)?.value ?? 0;
+    if (key && get(key, 2)?.value) this.pressed(get(key, 1)?.value ?? 0);
   }
 
   /** Drops earlier trials, then compares what is stored with the source. */

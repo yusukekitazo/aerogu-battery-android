@@ -8,6 +8,8 @@ studio/src (TypeScript)  ──AeroguApp──>  MainActivity.kt ─> GitHub / U
 ウィジェット             BatteryWidget.kt ─> WidgetFace.kt（1枚の絵を描く）
 ```
 
+MacとWindowsは、同じ画面を `desktop/` の橋渡しで動かす。地図は [PORTING.md](PORTING.md)。橋渡しの関数や残量の判断を変えたら、両方を直す。画面の中で違うところは `info.system`（Androidでは空）で分ける。
+
 ## Kotlin（`app/src/main/java/jp/aerogu/battery/`）
 
 | ファイル | 役目 |
@@ -22,6 +24,7 @@ studio/src (TypeScript)  ──AeroguApp──>  MainActivity.kt ─> GitHub / U
 | BatteryLabel | 左右の判定 |
 | BatteryState | 残量の判断（ゆれ、0%、古い値、グラフ）。Android非依存でテストしやすい |
 | BatteryStore | 端末内の保存（SharedPreferences `aerogu_battery`） |
+| FirstRead | 接続した瞬間の読み取り。`ConnectReceiver` から |
 | BatteryJob | 決めた間隔と、接続後の読み取り。15分より短い間隔は、1回ずつの予約をつなぐ |
 | BatteryWidget | 7種のウィジェット、ボタン、絵の差し替え |
 | WidgetFace | ウィジェットの絵。色は `FacePalette`、配置は `FaceKind` |

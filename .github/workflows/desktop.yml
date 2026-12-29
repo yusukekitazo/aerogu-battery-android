@@ -1,0 +1,102 @@
+name: Mac and Windows
+
+on:
+  push:
+    paths: ["desktop/**", "studio/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: mac }
+          - { os: windows-latest, name: windows }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    defaults:
+      run: { shell: bash, working-directory: desktop }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Screens
+        run: (cd ../studio && npm ci --no-audit --no-fund) && npm ci --no-audit --no-fund && npm run ui
+      - name: Bluetooth helper
+        run: cd ble && cargo clippy --release --locked -- -D warnings && cargo build --release --locked
+      - name: Tests
+        run: npm run typecheck && npm test && npm run build
+      - name: Package
+        run: npx electron-builder --publish never
+      - name: Install and start it (Mac)
+        if: matrix.name == 'mac'
+        run: |
+          hdiutil attach out/*.dmg -nobrowse -mountpoint /tmp/dmg
+          cp -R "/tmp/dmg/aerogu Studio.app" /Applications/
+          hdiutil detach /tmp/dmg
+          codesign --verify --deep --strict --verbose=2 "/Applications/aerogu Studio.app"
+          ROUNDS=25 node test/smoke.mjs "/Applications/aerogu Studio.app"
+      - name: Install and start it (Windows)
+        if: matrix.name == 'windows'
+        run: |
+          powershell -NoProfile -Command "Start-Process -Wait (Get-ChildItem out/*.exe | Select-Object -First 1).FullName -ArgumentList '/S'"
+          exe="$(find "$LOCALAPPDATA/Programs" -name 'aerogu Studio.exe' | head -1)"; echo "$exe"
+          node test/smoke.mjs "$exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-${{ matrix.name }}
+          path: desktop/test/out
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aerogu-studio-${{ matrix.name }}
+          path: |
+            desktop/out/*.dmg
+            desktop/out/*.exe
+          retention-days: 90
+
+  # main only. Its own tag, never "latest": that one is the Android app.
+  release:
+    needs: app
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: aerogu-studio-*
+          merge-multiple: true
+          path: files
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(jq -r .version desktop/package.json)"
+          tag="desktop-v$version"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag is already published; raise version in desktop/package.json to publish again."
+            exit 0
+          fi
+          cd files
+          test "$(ls *.dmg *.exe | wc -l)" = 2
+          sha256sum *.dmg *.exe | tee SHA256-desktop.txt
+          {
+            echo "Mac（Appleシリコン）は .dmg、Windows 10・11（64ビット）は .exe。本物のキーボードではまだ確かめていない、お試し版です。"
+            echo; echo "正式な署名がないので、初回は警告が出ます。"
+            echo "- Mac: システム設定 →「プライバシーとセキュリティ」→「このまま開く」"
+            echo "- Windows:「詳細情報」→「実行」"
+            echo; echo '```'; cat SHA256-desktop.txt; echo '```'
+          } > ../notes.md
+          gh release create "$tag" *.dmg *.exe SHA256-desktop.txt --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "aerogu Studio $version（Mac・Windows、お試し版）" --notes-file ../notes.md

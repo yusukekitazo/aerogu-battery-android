@@ -1,5 +1,5 @@
 // What a key can do, in words, and how that is written in a keymap.
-import type { Project } from "./model";
+import { GONE, type Project } from "./model";
 
 const KEYS: [string, string][] = [
   ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((c): [string, string] => [c, c]),
@@ -19,13 +19,18 @@ const ACTIONS: [string, string][] = [
   ["PAGE_UP", "PgUp"], ["PAGE_DOWN", "PgDn"], ["INSERT", "Ins"], ["PRINTSCREEN", "PrtSc"], ["CAPSLOCK", "Caps"], ["K_CONTEXT_MENU", "メニュー"],
   ["LANGUAGE_1", "かな"], ["LANGUAGE_2", "英数"], ["INTERNATIONAL_4", "変換"], ["INTERNATIONAL_5", "無変換"], ["INTERNATIONAL_2", "カナ"], ["GLOBE", "Globe"],
   ["C_VOLUME_UP", "音＋"], ["C_VOLUME_DOWN", "音−"], ["C_MUTE", "消音"], ["C_PLAY_PAUSE", "再生"], ["C_PREVIOUS", "前の曲"], ["C_NEXT", "次の曲"],
-  ["C_BRI_INC", "明るく"], ["C_BRI_DN", "暗く"],
+  ["C_BRI_INC", "明るく"], ["C_BRI_DN", "暗く"], ["C_STOP", "停止"], ["C_FAST_FORWARD", "早送り"], ["C_REWIND", "巻戻し"], ["C_EJECT", "取出し"],
+  ["SCROLLLOCK", "ScrLk"], ["PAUSE_BREAK", "Pause"], ["K_LOCK", "ロック"],
+];
+const PAD: [string, string][] = [
+  ..."1234567890".split("").map((c): [string, string] => [`KP_NUMBER_${c}`, c]),
+  ["KP_DOT", "."], ["KP_PLUS", "+"], ["KP_MINUS", "-"], ["KP_MULTIPLY", "*"], ["KP_DIVIDE", "/"], ["KP_EQUAL", "="], ["KP_ENTER", "Enter"], ["KP_NUMLOCK", "NumLk"],
 ];
 const MODIFIERS: [string, string][] = [
   ["LEFT_CONTROL", "Ctrl"], ["LEFT_SHIFT", "Shift"], ["LEFT_ALT", "Alt"], ["LEFT_GUI", "Win"],
   ["RIGHT_CONTROL", "右Ctrl"], ["RIGHT_SHIFT", "右Shift"], ["RIGHT_ALT", "右Alt"], ["RIGHT_GUI", "右Win"],
 ];
-const NAMES = new Map([...KEYS, ...SYMBOLS, ...ACTIONS, ...MODIFIERS]);
+const NAMES = new Map([...KEYS, ...SYMBOLS, ...ACTIONS, ...MODIFIERS, ...PAD.map(([k, l]): [string, string] => [k, `テンキー${l}`])]);
 /** Other spellings ZMK accepts for keys of the lists above. */
 const ALIASES: Record<string, string> = {
   ESC: "ESCAPE", BSPC: "BACKSPACE", BKSP: "BACKSPACE", DEL: "DELETE", RET: "ENTER", RETURN: "ENTER", LEFT: "LEFT_ARROW", RIGHT: "RIGHT_ARROW", UP: "UP_ARROW", DOWN: "DOWN_ARROW",
@@ -75,6 +80,8 @@ const FIXED: Record<string, string> = {
   "&trans": "下の層と同じ", "&none": "なし", "&caps_word": "Caps Word", "&key_repeat": "くり返し", "&bootloader": "書き込みモード", "&sys_reset": "再起動",
   "&studio_unlock": "ロック解除", "&bt BT_CLR": "BTを消す", "&bt BT_CLR_ALL": "BTを全部消す", "&bt BT_NXT": "次のBT", "&bt BT_PRV": "前のBT",
   "&out OUT_TOG": "USB/BT切替", "&out OUT_USB": "USBへ", "&out OUT_BLE": "BTへ", "&mkp MB1": "左クリック", "&mkp MB2": "右クリック", "&mkp MB3": "中クリック", "&mkp MB4": "戻る", "&mkp MB5": "進む",
+  "&gresc": "Esc、Shiftで`", "&mmv MOVE_UP": "カーソル↑", "&mmv MOVE_DOWN": "カーソル↓", "&mmv MOVE_LEFT": "カーソル←", "&mmv MOVE_RIGHT": "カーソル→",
+  "&msc SCRL_UP": "スクロール↑", "&msc SCRL_DOWN": "スクロール↓", "&msc SCRL_LEFT": "スクロール←", "&msc SCRL_RIGHT": "スクロール→",
   "&mkp LCLK": "左クリック", "&mkp RCLK": "右クリック", "&mkp MCLK": "中クリック",
 };
 const SHORT: Record<string, string> = {
@@ -93,7 +100,7 @@ export const ownOf = (p: Project): Own => ({
 export function describe(binding: string, layers: string[], own = NOTHING): string {
   if (FIXED[binding]) return FIXED[binding];
   const [head, ...rest] = binding.split(" ");
-  const layer = (n: string) => layers[Number(n)] ?? `層${n}`;
+  const layer = (n: string) => layers[Number(n)] ?? (Number(n) === GONE ? "消した層" : `層${n}`);
   switch (head) {
     case "&kp": return keyName(rest[0]);
     case "&mt": return `${keyName(rest[1])}、長押しで${keyName(rest[0])}`;
@@ -103,6 +110,7 @@ export function describe(binding: string, layers: string[], own = NOTHING): stri
     case "&tog": return `${layer(rest[0])}を入切`;
     case "&sl": return `次だけ${layer(rest[0])}`;
     case "&sk": return `次だけ${keyName(rest[0])}`;
+    case "&kt": return `${keyName(rest[0])}を入切`;
     case "&bt": return rest[0] === "BT_SEL" ? `BT ${rest[1]}` : rest.join(" ");
     default:
       if (own.taps[head]) return own.taps[head].map((b, i) => `${i ? `${i + 1}回で` : ""}${describe(b, layers, { taps: {}, holds: own.holds })}`).join("、");
@@ -128,6 +136,7 @@ export function cap(binding: string, layers: string[], own = NOTHING): { main: s
   if (head === "&mo" || head === "&to" || head === "&tog" || head === "&sl") return { main: layers[Number(a)] ?? a, sub: "" };
   if (own.taps[head]) return { main: cap(own.taps[head][0], layers).main, sub: cap(own.taps[head][1], layers).main };
   if (own.holds[head]) return { main: cap(`${own.holds[head][1]} ${b}`, layers).main, sub: own.holds[head][0] === "&mouse_gesture" ? "動作" : cap(`${own.holds[head][0]} ${a}`, layers).main };
+  if (head === "&sk" || head === "&kt") return { main: name(a).replace("右", ""), sub: head === "&sk" ? "次だけ" : "入切" };
   if (head === "&bt") return { main: `BT${b ?? ""}`, sub: "" };
   if (head === "&mkp") return { main: FIXED[binding] ?? a, sub: "" };
   return { main: head.slice(1).replace(/_/g, " "), sub: "" };
@@ -140,14 +149,26 @@ export function groups(p: Project): Group[] {
   const keys = (name: string, list: [string, string][]): Group => ({ name, keys: true, items: list.map(([k, label]) => ({ binding: `&kp ${k}`, label })) });
   const items = (name: string, list: string[]): Group => ({ name, keys: false, items: list.map((b) => ({ binding: b, label: describe(b, layers, own) })) });
   return [
-    keys("文字", KEYS.slice(0, 26)), keys("数字", KEYS.slice(26)), keys("記号", SYMBOLS), keys("操作", ACTIONS), keys("修飾", MODIFIERS),
-    items("層", layers.flatMap((_, i) => (i ? [`&mo ${i}`, `&tog ${i}`] : [`&to ${i}`]))),
-    items("マウス", ["&mkp MB1", "&mkp MB2", "&mkp MB3", "&mkp MB4", "&mkp MB5"]),
-    items("BT", [...[0, 1, 2, 3, 4].map((n) => `&bt BT_SEL ${n}`), "&bt BT_NXT", "&bt BT_PRV", "&bt BT_CLR", "&out OUT_TOG"]),
+    keys("文字", KEYS.slice(0, 26)), keys("数字", KEYS.slice(26)), keys("記号", SYMBOLS), keys("操作", ACTIONS), keys("修飾", MODIFIERS), keys("テンキー", PAD),
+    items("層", layers.flatMap((_, i) => (i ? [`&mo ${i}`, `&tog ${i}`, `&to ${i}`, `&sl ${i}`] : [`&to ${i}`]))),
+    items("マウス", ["&mkp MB1", "&mkp MB2", "&mkp MB3", "&mkp MB4", "&mkp MB5", ...["UP", "DOWN", "LEFT", "RIGHT"].map((d) => `&msc SCRL_${d}`), ...["UP", "DOWN", "LEFT", "RIGHT"].map((d) => `&mmv MOVE_${d}`)]),
+    items("BT", [...[0, 1, 2, 3, 4].map((n) => `&bt BT_SEL ${n}`), "&bt BT_NXT", "&bt BT_PRV", "&bt BT_CLR", "&out OUT_TOG", "&out OUT_USB", "&out OUT_BLE"]),
     items("マクロ", [...p.macros().map((m) => `&${m.label}`), ...p.customBehaviors().filter((l) => !taps.has(l)).map((l) => `&${l}`)]),
     items("ダブルタップ", [...taps].map((l) => `&${l}`)),
-    items("その他", ["&trans", "&none", "&caps_word", "&key_repeat", "&studio_unlock", "&bootloader", "&sys_reset"]),
+    items("その他", ["&trans", "&none", "&caps_word", "&key_repeat", ...MODIFIERS.slice(0, 4).map(([k]) => `&sk ${k}`), "&kt LEFT_SHIFT", "&gresc", "&studio_unlock", "&bootloader", "&sys_reset"]),
   ].filter((g) => g.items.length);
+}
+
+/** The key presses that type a text on a US layout. Throws on a character without a key. */
+export function typing(text: string): string[] {
+  const plain = new Map([...SYMBOLS, ...KEYS.slice(26, 36)].map(([k, c]) => [c, k]));
+  return [...text].map((c) => {
+    if (/[a-z]/.test(c)) return `&kp ${c.toUpperCase()}`;
+    if (/[A-Z]/.test(c)) return `&kp LS(${c})`;
+    const key = c === " " ? "SPACE" : plain.get(c);
+    if (!key) throw new Error(`「${c}」は入力できません。英数字と記号だけ使えます`);
+    return `&kp ${key}`;
+  });
 }
 
 export const holdChoices = (layers: string[]): { label: string; hold: KeyChoice["hold"] }[] => [

@@ -23,12 +23,18 @@ object BatteryLive {
     private const val AGAIN_MS = 60_000L
     private const val BUSY_MS = 3_000L
     private const val RETRY_MS = 15_000L
+    private const val SOON_MS = 1_000L
+    private const val SOON_TRIES = 10
 
     private val handler = Handler(Looper.getMainLooper())
     private val holders = LinkedHashMap<Any, (String?) -> Unit>()
     private var app: Context? = null
     private var reader: BatteryReader? = null
     private var lastError: String? = null
+
+    /** Tries left that follow quickly: the keyboard has just connected. */
+    private var soon = 0
+    val held: Boolean get() = holders.isNotEmpty()
     private val begin = Runnable { begin() }
     private val again = Runnable { again() }
 
@@ -55,6 +61,14 @@ object BatteryLive {
         if (holders.remove(who) == null || holders.isNotEmpty()) return
         app?.unregisterReceiver(screenOn)
         end()
+    }
+
+    /** The keyboard has just connected: no waiting for the next turn. */
+    fun connected() {
+        soon = SOON_TRIES
+        if (holders.isEmpty() || reader != null) return
+        handler.removeCallbacks(begin)
+        begin()
     }
 
     /** Another keyboard was chosen. */
@@ -91,13 +105,15 @@ object BatteryLive {
     private fun got(context: Context, outcome: ReadOutcome) {
         val error = outcome.error
         if (error == null) {
+            soon = 0
             handler.removeCallbacks(again)
             handler.postDelayed(again, AGAIN_MS)
         } else {
             reader = null
             handler.removeCallbacks(again)
             handler.removeCallbacks(begin)
-            handler.postDelayed(begin, if (outcome.busy) BUSY_MS else RETRY_MS)
+            handler.postDelayed(begin, if (outcome.busy) BUSY_MS else if (soon > 0) SOON_MS else RETRY_MS)
+            if (soon > 0) soon--
         }
         // The same failure over and over is no news.
         if (outcome.busy || error != null && error == lastError) return

@@ -193,5 +193,21 @@ export function otherFile(files: string[], central: string): string | null {
   return c.length === 1 ? c[0] : null;
 }
 
+/**
+ * Whether everything between two commits concerns only `side`, the half with the keymap. The
+ * keymap and its layout run there. Modules that are only added (as this app does for JIS and
+ * Command) leave the other half as it is. Anything unknown counts as concerning both.
+ */
+export async function concernsOnly(gh: Github, repo: string, from: string, to: string, side: "left" | "right"): Promise<boolean> {
+  const { status, files } = await json<{ status: string; files?: { filename: string; status: string; patch?: string }[] }>(gh, "GET", `/repos/${repo}/compare/${from}...${to}`);
+  if (!["ahead", "identical"].includes(status) || !files || files.length >= 300) return false;
+  return files.every(({ filename, status: how, patch }) => {
+    const name = filename.split("/").pop()!;
+    if (/\.(keymap|md)$/i.test(name) || /^config\/[^/]+\.json$/i.test(filename)) return true;
+    if (name === "west.yml") return how === "modified" && !!patch && !/^-/m.test(patch);
+    return sideOf(name) === side;
+  });
+}
+
 /** settings_reset would erase the pairing, so it is never offered. */
 export const selectable = (files: string[]) => files.filter((f) => /\.uf2$/i.test(f) && !/settings_?reset/i.test(f));

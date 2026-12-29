@@ -9,5 +9,5 @@ with sync_playwright() as pw:
     a=App(pw,build='failure'); a.tap('ボール'); a.pg.locator('[role=switch]').first.click(); a.tap('ホーム'); a.tap('FWに反映する',False); a.tap('か所を反映する',False); a.pg.wait_for_timeout(1200); a.shot('fail'); print(a.text(), len(a.commits), a.files==F); a.tap('ホームに戻る'); print('まだFWに入れていない' in a.text()); a.b.close()
     a=App(pw,flash=False,kb='false,false'); a.tap('ボール'); a.pg.locator('[role=switch]').first.click(); a.tap('ホーム'); a.tap('FWに反映する',False); a.tap('か所を反映する',False); a.pg.wait_for_timeout(2500); print(a.text()); a.shot('flashfail'); print(a.pg.evaluate('saved.job'), a.errs); a.b.close()
     a=App(pw,address=None,name='',slots=[]); a.shot('first'); a.b.close()
-    a=App(pw,slots=[slot('L',12,low=True),slot('R',50,unstable=True)]); a.shot('low'); a.tap('前のFWに戻す'); a.pg.wait_for_timeout(300); a.shot('hist'); a.b.close()
+    a=App(pw,slots=[slot('L',12,low=True),slot('R',50,unstable=True)]); a.shot('low'); a.tap('設定'); a.tap('前のFWに戻す'); a.pg.wait_for_timeout(300); a.shot('hist'); a.b.close()
     a=App(pw,w=884,h=1000,dark=False); a.tap('キー'); a.shot('wide_keys'); a.tap('ホーム'); a.shot('wide_home'); a.b.close()
