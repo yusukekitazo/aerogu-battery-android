@@ -1270,7 +1270,7 @@ const views: Record<Screen["at"], () => Child[]> = {
   ],
   widget: () => [
     back({ at: "settings" }, "ウィジェットを追加"),
-    p("大きいほど、できることが増えます。置いたあとに大きさを変えると、中身も切り替わります。どの大きさも、残量を押すと更新します。", "note"),
+    p("大きいほど、できることが増えます。置いたあとに大きさを変えると、中身も切り替わります。ボタン以外の所を押すと、アプリが開きます。", "note"),
     div("card", label("SIZES"), div("list", WIDGETS.map(([size, text]) => btn([el("strong", { className: "size" }, size.replace("x", "×")), el("span", { className: "names" }, text)], () => AeroguApp.addWidget(size), "row")))),
   ],
   file() {
