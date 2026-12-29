@@ -19,20 +19,25 @@ P
 cat > tap.py <<'Q'
 import re,subprocess,sys
 sh=lambda *a: subprocess.run(['adb','shell',*a],capture_output=True).stdout.decode()
-sh('uiautomator','dump','/sdcard/u.xml'); s=sh('cat','/sdcard/u.xml')
-hits=[]
-for n in re.findall(r'<node[^>]*>',s):
-    t=(re.search(r' text="([^"]*)"',n) or [0,''])[1] or (re.search(r'content-desc="([^"]*)"',n) or [0,''])[1]; b=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n)[1])))
-    if re.fullmatch(sys.argv[1],t,re.I): hits.append(((b[0]+b[2])//2,(b[1]+b[3])//2))
+import time
+for turn in range(5):
+  sh('uiautomator','dump','/sdcard/u.xml'); s=sh('cat','/sdcard/u.xml')
+  hits=[]
+  for n in re.findall(r'<node[^>]*>',s):
+      t=(re.search(r' text="([^"]*)"',n) or [0,''])[1] or (re.search(r'content-desc="([^"]*)"',n) or [0,''])[1]; b=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n)[1])))
+      if re.fullmatch(sys.argv[1],t,re.I): hits.append(((b[0]+b[2])//2,(b[1]+b[3])//2))
+  if hits: break
+  time.sleep(2)
 print('TAP',sys.argv[1],hits)
+if not hits: print('TEXTS',re.findall(r'(?:text|content-desc)="([^"]+)"',s)[:25])
 if hits: sh('input','tap',*map(str,hits[-1]))
 Q
 adb push prefs.xml /data/local/tmp/p.xml > /dev/null
 U=$(adb shell stat -c %U:%G /data/data/$P | tr -d '\r')
 adb shell "mkdir -p /data/data/$P/shared_prefs; cp /data/local/tmp/p.xml /data/data/$P/shared_prefs/aerogu_battery.xml; chown -R $U /data/data/$P/shared_prefs; restorecon -R /data/data/$P"
 adb logcat -c
-adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main2 12; adb logcat -d | grep -iE 'chromium|AndroidRuntime|WebView|aerogu' | tail -40 | cut -c1-300 | sed 's/^/LOG /'
-python3 tap.py 設定; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; python3 tap.py 'ウィジェットを追加.*'; sleep 2
+adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main2 12
+python3 tap.py 設定 | tee t.txt; grep -q '\[\]' t.txt && adb shell input tap 979 2253; sleep 2; adb shell input swipe 540 1800 540 200 300; sleep 1; python3 tap.py 'ウィジェットを追加.*'; shot sizes 3
 top() { adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -s ' '; }
 for t in 4×2 2×2; do python3 tap.py "$t.*"; sleep 4; python3 tap.py '(add|追加)( to home screen)?'; sleep 4; done
 adb shell input keyevent HOME; shot home 4; echo "TOP home: $(top)"
