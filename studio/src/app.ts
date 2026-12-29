@@ -1080,7 +1080,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const line = (name: string, value: string) => el("div", { className: "row" }, el("span", null, name), el("span", { className: "value" }, value));
     const half = (name: string, all: Incident[] | null) => [el("h2", null, name), all === null ? p(name === "左手" ? "左手からは読めません。左手のFWに記録の機能が入っていないか、右手とつながっていません。" : "このFWには、記録の機能が入っていません。", "note")
       : !all.length ? p("異常の記録はありません。", "note")
-      : div("list", all.slice(0, 20).map((i) => el("div", { className: "row" }, div("names", el("span", null, INCIDENTS[i.kind]), el("div", { className: "note" }, i.detail)), el("span", null, `起動から${sinceStart(i.uptimeS)}`))))];
+      : div("list", all.slice(0, 20).map((i) => el("div", { className: "row" }, div("names", el("span", null, INCIDENTS[i.kind]), el("div", { className: "note" }, `起動から${sinceStart(i.uptimeS)}`), el("div", { className: "note" }, i.detail)))))];
     const state = { "": "今の状態です。", reading: "キーボードから読んでいます", failed: `今は読めません。キーボードを${machine}につないでください。`, missing: "このキーボードのFWには、診断の機能が入っていません。", silent: silentText() }[s.healthState];
     return [
       back({ at: "settings" }, "診断"),
