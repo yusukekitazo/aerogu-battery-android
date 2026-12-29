@@ -5,7 +5,7 @@ timeout 90 adb wait-for-device || { cat emu.log; exit 1; }; until [ "$(adb shell
 adb root > /dev/null; sleep 3; adb wait-for-device
 adb install app/build/outputs/apk/debug/app-debug.apk | tail -1
 adb shell pm grant $P android.permission.BLUETOOTH_CONNECT
-shot() { sleep $2; adb exec-out screencap -p > $1.png; convert $1.png -resize 30% -colors 64 -quality 50 $1.jpg; echo "IMG $1 $(base64 -w0 $1.jpg)"; }
+shot() { sleep $2; adb exec-out screencap -p > $1.png; convert $1.png -resize 45% -quality 60 $1.jpg; echo "IMG $1 $(base64 -w0 $1.jpg)"; }
 which convert || sudo apt-get install -y -q imagemagick > /dev/null
 adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main 3
 adb shell am force-stop $P
@@ -32,20 +32,27 @@ U=$(adb shell stat -c %U:%G /data/data/$P | tr -d '\r')
 adb shell "mkdir -p /data/data/$P/shared_prefs; cp /data/local/tmp/p.xml /data/data/$P/shared_prefs/aerogu_battery.xml; chown -R $U /data/data/$P/shared_prefs; restorecon -R /data/data/$P"
 adb logcat -c
 adb shell am start -W -n $P/.MainActivity | grep -E 'Status|Error'; shot main2 3
-python3 tap.py キー; shot keys 4
-adb shell cmd uimode night yes; shot dark 3; python3 tap.py ホーム; shot darkhome 2
-adb shell cmd uimode night no; sleep 2
-adb shell input swipe 540 1800 540 200 300; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; python3 tap.py 'ウィジェットを追加.*'; shot sizes 2
-for t in 4×3 4×2 4×1 2×3 2×2 2×1 1×1; do python3 tap.py "$t.*"; sleep 4; [ $t = 4×3 ] && shot pin 1; python3 tap.py '(add|追加)( to home screen)?'; sleep 4; done
-adb shell input keyevent HOME; shot home 4; adb shell input swipe 100 1200 900 1200 200; shot pageA 3; adb shell input swipe 900 1200 100 1200 200; sleep 2
-adb shell cmd uimode night yes; shot night 4
-adb shell cmd uimode night no; adb shell input keyevent HOME
-jobs_() { echo "JOBS $1: $(adb shell dumpsys jobscheduler $P | grep -E 'JOB #u0a[0-9]+/[0-9]+|Minimum latency|PERIODIC|TIMING_DELAY|TIME=' | grep -E 'JOB #|PERIODIC|TIME=' | tr -s ' ' | tr '\n' ';' | cut -c1-900)"; }
-adb shell am start -n $P/.MainActivity > /dev/null; sleep 2; python3 tap.py ホーム; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1
-jobs_ start
-python3 tap.py 'ウィジェットの残量.*'; sleep 1; python3 tap.py '5分ごと.*'; shot five 2; adb shell input keyevent HOME; sleep 1; jobs_ five
-for i in 3 4 3; do adb shell cmd jobscheduler run -f $P $i; sleep 25; jobs_ "after running $i"; done
-adb shell am start -n $P/.MainActivity > /dev/null; sleep 2; python3 tap.py '30分ごと.*'; sleep 2; jobs_ thirty
-python3 tap.py 'リアルタイム.*'; sleep 2; python3 tap.py 'Allow|許可'; sleep 1; jobs_ live
-adb logcat -d | grep -E "AndroidRuntime|FATAL|ForegroundService|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|AppWidgetHostView|InflateException|RemoteViews" | head -40
+python3 tap.py 設定; sleep 1; adb shell input swipe 540 1800 540 200 300; sleep 1; python3 tap.py 'ウィジェットを追加.*'; sleep 2
+top() { adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -s ' '; }
+for t in 4×2 2×2; do python3 tap.py "$t.*"; sleep 4; python3 tap.py '(add|追加)( to home screen)?'; sleep 4; done
+adb shell input keyevent HOME; shot home 4; echo "TOP home: $(top)"
+adb logcat -c
+# The face of each widget: between the buttons and the edge. Nothing may be read, the app must come up.
+cat > face.py <<'Q'
+import re,subprocess,sys
+sh=lambda *a: subprocess.run(['adb','shell',*a],capture_output=True).stdout.decode()
+sh('uiautomator','dump','/sdcard/u.xml'); s=sh('cat','/sdcard/u.xml'); f=[]
+for n in re.findall(r'<node[^>]*>',s):
+    d=re.search(r'content-desc="([^"]*)"',n)[1]
+    if '%' in d and 'aerogu' in n: f.append((d,list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n)[1])))))
+print('FACES',f); i=int(sys.argv[1])
+if i<len(f): b=f[i][1]; sh('input','tap',str((b[0]+b[2])//2),str(b[1]+(b[3]-b[1])//3))
+Q
+for i in 0 1; do adb shell input keyevent HOME; sleep 3; python3 face.py $i; sleep 4; echo "TOP after face $i: $(top)"; done; shot opened 1
+# As it was left: go to another tab, press the face again.
+python3 tap.py コンボ; sleep 1; adb shell input keyevent HOME; sleep 3; python3 face.py 0; shot again 4
+adb shell input keyevent HOME; sleep 3; python3 tap.py 更新; sleep 3; echo "TOP after the refresh button: $(top)"
+adb shell input keyevent HOME; sleep 2; python3 tap.py キー; sleep 4; echo "TOP after the keys button: $(top)"; shot keys 1
+adb shell input keyevent HOME; sleep 2; adb shell input swipe 540 1900 540 500 250; shot drawer 4
+adb logcat -d | grep -E "AndroidRuntime|FATAL|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|InflateException" | head -20
 adb emu kill
