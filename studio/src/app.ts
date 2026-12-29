@@ -157,6 +157,11 @@ const brand = (eyebrow: string, title: string) => div("top brand", el("div", { c
 const top = (eyebrow: string, title: string, action?: Child, lead?: string) => div("top", div("", el("p", { className: "eyebrow" }, eyebrow), el("h1", null, title), !!lead && p(lead, "lead")), action);
 const label = (text: string) => div("section-label", text);
 const chip = (text: string, tone = "") => el("span", { className: `chip ${tone}` }, text);
+/** Which connection a screen needs. Told every time: the two are easily mixed up. */
+const byCable = () => div("via usb", el("b", null, "USBケーブルが必要"), p("FWの書き込みは、Bluetoothではできません。", "note"));
+const byBluetooth = () => (info.system
+  ? div("via", el("b", null, onCable() ? "USBケーブルで読みます" : "Bluetoothで読みます"), p("読んでいる間は、ケーブルを抜き差ししないでください。", "note"))
+  : div("via", el("b", null, "Bluetoothで読みます"), p("USBケーブルは不要です。さしてあると読めないことがあるので、先に抜いてください。読んでいる間は、抜き差ししないでください。", "note")));
 const back = (to: Screen, title: string) => div("top sub-page", btn(svg('<path d="M15 5l-7 7 7 7"/>'), () => go(to), "back", { "aria-label": "戻る" }), el("h1", null, title));
 
 const NAV: [Screen["at"], string, string][] = [
@@ -825,10 +830,10 @@ const views: Record<Screen["at"], () => Child[]> = {
       changes().length > 0 && btn(`FWに反映する（${changes().length}か所）`, () => go({ at: "review" }), "wide primary"),
       group("KEYBOARD",
         sleepMinutes !== undefined && row("スリープ", sleepMinutes ? `${sleepMinutes}分` : "なし", () => go({ at: "sleep" })),
-        row("診断", "", () => go({ at: "health" }))),
+        row("診断", info.system ? "" : "Bluetooth", () => go({ at: "health" }))),
       group("FIRMWARE",
-        info.target && row("前のFWに戻す", "", () => go({ at: "history" })),
-        row("手元のFWファイルを書き込む", ".uf2", () => go({ at: "file" })),
+        info.target && row("前のFWに戻す", "USBケーブル", () => go({ at: "history" })),
+        row("手元のFWファイルを書き込む", "USBケーブル", () => go({ at: "file" })),
         info.target && row("GitHubから読み込み直す", info.target.repo.split("/")[1], () => { go({ at: "home" }); void reload(); }),
         info.hasToken ? row("アクセスキー", "登録済み", () => go({ at: "token" })) : row("GitHubとつなぐ", "", () => go({ at: "token" }))),
       group("APP",
@@ -1095,6 +1100,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const state = { "": "今の状態です。", reading: "キーボードから読んでいます", failed: `今は読めません。キーボードを${machine}につないでください。`, missing: "このキーボードのFWには、診断の機能が入っていません。", silent: silentText() }[s.healthState];
     return [
       back({ at: "settings" }, "診断"),
+      byBluetooth(),
       div("card-head", p(state, "note"), s.healthState !== "reading" && btn("読み直す", () => void loadHealth(), "ghost")),
       s.notice && p(s.notice, "notice good"),
       project && div("card", div("list", row("キーの反応を確かめる", "", () => go({ at: "switches" })))),
@@ -1118,6 +1124,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const never = keys.map((_, i) => i).filter((i) => w?.now[i]?.presses === 0);
     return [
       back({ at: "health" }, "キーの反応"),
+      byBluetooth(),
       p("キーを1つずつ押してください。反応したキーは色が変わります。", "note"),
       w?.error ? div("card-head", p(w.error, "notice bad"), btn("つなぎ直す", () => void watchSwitches(), "ghost")) : !w && p("キーボードにつないでいます", "note"),
       !!w?.now.length && div("case keys", board(compact(keys), "", (i) => capView(names[i], bad.includes(i) ? "edited" : since(i) > 0 ? "on" : "", i, () => {}), 3)),
@@ -1157,6 +1164,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     if (!list.length) return [back({ at: "home" }, "FWに反映"), p("変更はありません。")];
     return [
       back({ at: "home" }, "FWに反映"),
+      byCable(),
       div("card", label("CHANGES"), div("", list.map((c) => div("change", p(c.where, "note"), el("div", null, el("s", null, c.before), "→", el("b", null, c.after)))))),
       s.error && p(s.error, "notice bad"),
       div("stack",
@@ -1167,6 +1175,7 @@ const views: Record<Screen["at"], () => Child[]> = {
   },
   history: () => [
     back({ at: "settings" }, "前のFWに戻す"),
+    byCable(),
     p("キーボードに書き込むFWだけを選びます。GitHubの内容は変わりません。", "note"),
     s.error && p(s.error, "notice bad"),
     !s.runs && !s.error && p("読み込み中", "note"),
@@ -1178,6 +1187,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const newest = u.build.id === latest()?.id;
     return [
       back({ at: newest ? "home" : "history" }, newest ? "最新にする" : "このFWを書き込む"),
+      byCable(),
       div("card", label("FIRMWARE"),
         div("", p(newest ? "最新の版" : "選んだ版", "note"), el("p", { className: "count" }, u.build.sha.slice(0, 7)), p(`${day(u.build.time)}　${u.build.title}`, "note"))),
       isSplit() && div("card", label("HALVES"), div("seg", names.map(([h, name]) => btn(name, () => { u.halves = h; draw(); }, "", { "aria-pressed": u.halves === h }))),
@@ -1322,6 +1332,7 @@ const views: Record<Screen["at"], () => Child[]> = {
     const files = s.files;
     return [
       back({ at: "settings" }, "手元のFWファイル"),
+      byCable(),
       p("作者から渡された .uf2 など、手元のファイルを書き込みます。左右の2つをまとめて選ぶと、1つずつ順番に案内します。中身を調べて、左右とボードが合わないものは止めます。", "note"),
       s.error && p(s.error, "notice bad"),
       files && div("card", label("FILE"), ...files.map((f, i) => div("", el("h2", null, `${files.length > 1 ? `${i + 1}. ` : ""}${f.name}`), div("list",
@@ -1437,6 +1448,7 @@ function updateView(): Child[] {
     div("", p("最新の版", "note"), el("p", { className: "count" }, l.sha.slice(0, 7)), p(`${day(l.time)}　${l.title}`, "note")),
     done && p("キーボードは最新です。", "note"),
     !!l && isSplit() && unchanged(other(c)) && p(`${sideWord(other(c))}に関係する変更はないので、${sideWord(other(c))}は書き込まなくて大丈夫です。`, "note"),
+    p("書き込みにはUSBケーブルが必要です。", "note"),
     btn(done ? "入れ直す" : "最新にする", () => go({ at: "update", build: l, halves, clean: false }), done ? "wide" : "wide primary"),
   ];
 }
