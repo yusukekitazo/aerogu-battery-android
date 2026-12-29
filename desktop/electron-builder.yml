@@ -10,7 +10,7 @@ publish: null
 electronFuses: { runAsNode: false, enableNodeOptionsEnvironmentVariable: false, enableNodeCliInspectArguments: false, onlyLoadAppFromAsar: true }
 mac:
   target: [{ target: dmg, arch: arm64 }]
-  icon: build/icon-mac.png
+  icon: build/icons/smoke-mac.png
   category: public.app-category.utilities
   identity: "-"
   hardenedRuntime: false
@@ -22,6 +22,6 @@ mac:
 dmg: { title: aerogu Studio }
 win:
   target: [{ target: nsis, arch: x64 }]
-  icon: build/icon-win.png
+  icon: build/icons/smoke-win.png
   extraResources: [{ from: ble/target/release/aerogu-ble.exe, to: aerogu-ble.exe }]
 nsis: { oneClick: true, perMachine: false, language: "1041", deleteAppDataOnUninstall: false }

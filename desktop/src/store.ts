@@ -4,8 +4,10 @@ import { dirname } from "node:path";
 import type { Slot } from "./battery";
 
 export type Theme = "auto" | "light" | "dark";
+/** Names as in studio/src/look.ts. The first is the one the app is installed with. */
+export const ICONS = ["smoke", "gray", "blue", "green", "wine", "orange"];
 interface Data {
-  address?: string; name?: string; theme?: Theme; slots?: Slot[]; token?: string;
+  address?: string; name?: string; theme?: Theme; icon?: string; slots?: Slot[]; token?: string;
   /** The window was closed once and the user knows where the app is now. */
   told?: boolean;
   /** By "<key>_<address>": the work on each keyboard. */

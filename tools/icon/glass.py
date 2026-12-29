@@ -3,7 +3,7 @@ python3 tools/icon/glass.py   (needs Pillow, playwright and Chrome)
 The keys stand where they stand on the real aerogu34 (mm, the same numbers as scene.py and both.py).
 Android paints a transparent icon background black, so the glass is a picture, not real transparency."""
 import io, os, sys
-from PIL import Image
+from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
 RES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../app/src/main/res")
 LEFT = [(-x, y) for x in (50, 66.5, 83, 99.5, 116) for y in (-52.65, -69.15, -85.65)] + [(-40, -103.65), (-56.5, -103.65)]
@@ -47,6 +47,17 @@ with sync_playwright() as pw:
     for name, s in dict(foreground=FRONT, monochrome=MONO, **{k: glass(*v) for k, v in KINDS.items()}).items():
         p.set_content(f"<style>*{{margin:0}}svg{{display:block}}</style>{s}")
         out[name] = Image.open(io.BytesIO(p.screenshot(omit_background=True))).convert("RGBA")
+    # Mac and Windows: finer, with the corners cut here. A Mac wants a margin of 100 around 824.
+    q = b.new_page(viewport={"width": 432, "height": 432}, device_scale_factor=4)
+    DESK = f"{RES}/../../../../desktop/build/icons"
+    for name, v in KINDS.items():
+        q.set_content(f"<style>*{{margin:0}}svg{{display:block;position:absolute}}</style>{glass(*v)}{FRONT}")
+        whole = Image.open(io.BytesIO(q.screenshot())).convert("RGBA").crop((288, 288, 1440, 1440))
+        for system, size, edge in (("mac", 1024, 100), ("win", 512, 8)):
+            inner = size - 2 * edge
+            cut = Image.new("L", (inner * 4, inner * 4)); ImageDraw.Draw(cut).rounded_rectangle((0, 0, inner * 4 - 1, inner * 4 - 1), inner * 4 * .2245, fill=255)
+            face = whole.resize((inner, inner), Image.LANCZOS); face.putalpha(cut.resize((inner, inner), Image.LANCZOS))
+            icon = Image.new("RGBA", (size, size)); icon.paste(face, (edge, edge)); icon.save(f"{DESK}/{name}-{system}.png", optimize=True)
     b.close()
 PIC = f"{RES}/../../../../studio/src/icons"  # for the settings and the title of the app
 os.makedirs(PIC, exist_ok=True)

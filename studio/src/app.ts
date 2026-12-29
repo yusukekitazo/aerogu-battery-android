@@ -1310,7 +1310,7 @@ const views: Record<Screen["at"], () => Child[]> = {
   },
   icon: () => [
     back({ at: "settings" }, "アイコン"),
-    p("ホーム画面とアプリ一覧のアイコンを変えます。変えると、ホーム画面に置いたアイコンが消えたり、場所が変わったりすることがあります。そのときは、アプリ一覧から置き直してください。ウィジェットと設定はそのままです。", "note"),
+    info.system ? p(`${info.system === "Mac" ? "Dock" : "タスクバー"}のアイコンを、すぐに変えます。アプリを終了している間は、最初のスモークに戻って見えます。`, "note") : p("ホーム画面とアプリ一覧のアイコンを変えます。変えると、ホーム画面に置いたアイコンが消えたり、場所が変わったりすることがあります。そのときは、アプリ一覧から置き直してください。ウィジェットと設定はそのままです。", "note"),
     div("card", div("list", ICONS.map(([id, name]) => btn([el("div", { className: `app-icon ${id}` }), el("span", { className: "names" }, name), id === info.icon ? chip("使用中", "ok") : el("span", null, "")], () => { info.icon = id; AeroguApp.setIcon!(id); draw(); }, "row", { "aria-pressed": id === info.icon })))),
   ],
   widget: () => [

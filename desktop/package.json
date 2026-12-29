@@ -1,7 +1,7 @@
 {
   "name": "aerogu-studio-desktop",
   "productName": "aerogu Studio",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "description": "aerogu Studio for Mac and Windows",
   "author": "yusukekitazo",
   "license": "AGPL-3.0-only",
@@ -9,7 +9,7 @@
   "type": "module",
   "main": "dist/main.cjs",
   "scripts": {
-    "ui": "cd ../studio && npm run build && cd ../desktop && node -e \"fs.rmSync('dist/ui',{recursive:true,force:true});fs.cpSync('../app/src/main/assets/ui','dist/ui',{recursive:true});fs.copyFileSync('../studio/src/icon.png','dist/icon.png')\"",
+    "ui": "cd ../studio && npm run build && cd ../desktop && node -e \"fs.rmSync('dist/ui',{recursive:true,force:true});fs.cpSync('../app/src/main/assets/ui','dist/ui',{recursive:true});fs.cpSync('build/icons','dist/icons',{recursive:true})\"",
     "build": "esbuild src/main.ts src/preload.ts --bundle --platform=node --format=cjs --out-extension:.js=.cjs --external:electron --external:serialport --outdir=dist",
     "typecheck": "tsc --noEmit",
     "test": "esbuild test/*.test.ts --bundle --platform=node --format=esm --external:serialport --external:electron --outdir=.test && node --test .test/*.test.js",

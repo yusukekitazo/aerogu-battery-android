@@ -15,9 +15,9 @@
 
 | ファイル | 役目（Androidでの相手） |
 |---|---|
-| src/main.ts | 窓、メニューバーとタスクトレイ、ログイン時の起動（MainActivity） |
+| src/main.ts | 窓、メニューバーとタスクトレイ、ログイン時の起動（StudioActivity） |
 | src/preload.ts | 画面に見せる関数。`AeroguApp` と `AeroguBle` |
-| src/bridge.ts | 画面からの頼みに答える（MainActivityの `perform`） |
+| src/bridge.ts | 画面からの頼みに答える（StudioActivityの `perform`） |
 | src/battery.ts | 残量の判断（BatteryState、BatteryLabel）。**片方を直したら両方直す** |
 | src/uf2.ts、drive.ts、github.ts、usb.ts、store.ts | Uf2、Flasher、Github、UsbLink、BatteryStoreと同じ |
 | src/face.ts | 残量のアイコンの絵 |

@@ -1,11 +1,11 @@
-// Answers the screens. As MainActivity.kt on Android; nothing here knows about windows.
+// Answers the screens. As StudioActivity.kt on Android; nothing here knows about windows.
 import { readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isLow, isUnstable, record, shown, type Slot } from "./battery";
 import { Ble, type Found } from "./ble";
 import { Drive } from "./drive";
 import { Github, keep, Problem, safeName } from "./github";
-import type { Store, Theme } from "./store";
+import { ICONS, type Store, type Theme } from "./store";
 import { check } from "./uf2";
 import type { UsbLink } from "./usb";
 
@@ -79,7 +79,7 @@ export class Bridge {
     // It stays in the list while it sleeps.
     if (address && !devices.some((d) => d.address === address)) devices.push({ address, name });
     return JSON.stringify({
-      system: this.shell.system, login, open: null, theme: s.get("theme") ?? "auto", live: true, minutes: 0, dark: this.shell.dark(),
+      system: this.shell.system, login, open: null, theme: s.get("theme") ?? "auto", icon: s.get("icon") ?? ICONS[0], live: true, minutes: 0, dark: this.shell.dark(),
       permission: true, bluetooth: this.found.on, devices, address, name, hasToken: this.store.get("token") !== undefined, slots: this.battery().slots,
       target: s.load("target"), job: s.load("job"), project: s.load("project"), versions: s.load("versions"), hosts: s.load("hosts"),
     });
@@ -103,6 +103,7 @@ export class Bridge {
         return this.shell.changed();
       case "save": return this.store.save(text(0), text(1), text(2));
       case "setTheme": if (["auto", "light", "dark"].includes(text(0))) this.store.set({ theme: text(0) as Theme }); return;
+      case "setIcon": if (ICONS.includes(text(0))) this.store.set({ icon: text(0) }); return;
       case "watch": this.watching = args[0] === true; return;
       case "stopDrive": return this.drive.stop();
       case "bleOpen": return this.ble.open(this.address);

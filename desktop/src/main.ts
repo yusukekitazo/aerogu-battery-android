@@ -7,7 +7,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, type IpcMainEvent, Menu
 import { isLow, sentence, valueText } from "./battery";
 import { Bridge } from "./bridge";
 import { face, type Ink } from "./face";
-import { Store } from "./store";
+import { ICONS, Store } from "./store";
 import { UsbLink } from "./usb";
 
 const mac = process.platform === "darwin", windows = process.platform === "win32";
@@ -33,8 +33,14 @@ function tell(name: string, ...args: unknown[]) {
 }
 
 // --- window -------------------------------------------------------------------
+/** While the app runs: closed, the system shows the one it was installed with. */
+function wear() {
+  const image = nativeImage.createFromPath(join(__dirname, "icons", `${store.get("icon") ?? ICONS[0]}-${mac ? "mac" : "win"}.png`));
+  if (mac) app.dock?.setIcon(image); else window?.setIcon(image);
+}
+
 function open() {
-  if (mac) void app.dock?.show();
+  if (mac) void app.dock?.show().then(wear);
   if (window) {
     if (window.isMinimized()) window.restore();
     window.show(); window.focus();
@@ -42,9 +48,10 @@ function open() {
   }
   const w = (window = new BrowserWindow({
     width: 940, height: 900, minWidth: 430, minHeight: 520, title: "aerogu Studio", backgroundColor: ground(), show: false,
-    icon: mac ? undefined : join(__dirname, "icon.png"), autoHideMenuBar: true,
+    autoHideMenuBar: true,
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   }));
+  if (!mac) wear();
   void w.loadURL(PAGE);
   w.once("ready-to-show", () => w.show());
   w.on("close", (e) => { if (!leaving) { e.preventDefault(); w.hide(); } });
@@ -121,6 +128,7 @@ function act(name: string, args: unknown[]) {
       return;
   }
   bridge.do(name, args);
+  if (name === "setIcon") wear();
   if (name === "setTheme") nativeTheme.themeSource = look();
 }
 const look = () => { const t = store.get("theme") ?? "auto"; return t === "auto" ? "system" : t; };

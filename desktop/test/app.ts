@@ -126,6 +126,7 @@ for (const [name, wait] of [["ペアリング", "ペアリングと配列"], ["�
   await page.locator("nav").getByText(name, { exact: true }).click(); check(`screen ${name}`, await sees(page, wait)); await sleep(700);
   check(`no phone or widget on ${name}`, !/このスマホ|ウィジェット|スマホに/.test(await text(page)), await text(page)); check(`nothing cut off on ${name}`, !(await sideways(page)).length, await sideways(page)); await shot(page, `8_${name}`);
 }
+await tap(page, "アイコン"); await tap(page, "緑"); check("another icon", await page.evaluate(() => JSON.parse((window as any).AeroguApp.info()).icon) === "green" && !!(await page.locator(".app-icon.green").count()) && !/ホーム画面/.test(await text(page)), await text(page)); await shot(page, "9_icon"); await tap(page, "設定");
 await tap(page, "画面の明るさ"); await tap(page, "ダーク"); check("dark", await page.evaluate(() => document.documentElement.dataset.theme) === "dark");
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.sendInputEvent({ type: "keyDown", keyCode: "Left", modifiers: ["alt"] })); check("back with the keyboard", await sees(page, "手元のFWファイル")); await shot(page, "9_dark");
 
