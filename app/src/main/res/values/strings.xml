@@ -2,18 +2,18 @@
 <resources>
     <string name="app_name">aerogu Studio</string>
     <string name="widget_1x1">電池 1×1</string>
-    <string name="widget_1x1_text">左右の残量だけ。残量を押すと更新</string>
+    <string name="widget_1x1_text">左右の残量だけ。残量を押すとアプリが開く</string>
     <string name="widget_2x1">電池 2×1</string>
-    <string name="widget_2x1_text">残量と更新時刻。残量を押すと更新</string>
+    <string name="widget_2x1_text">残量と更新時刻。残量を押すとアプリが開く</string>
     <string name="widget_2x2">電池 2×2</string>
-    <string name="widget_2x2_text">残量、更新とキー編集のボタン。残量を押すと更新</string>
+    <string name="widget_2x2_text">残量、更新とキー編集のボタン。残量を押すとアプリが開く</string>
     <string name="widget_2x3">電池 2×3</string>
-    <string name="widget_2x3_text">残量、FWの版、キー編集とFWのボタン。残量を押すと更新</string>
+    <string name="widget_2x3_text">残量、FWの版、キー編集とFWのボタン。残量を押すとアプリが開く</string>
     <string name="widget_4x1">電池 4×1</string>
-    <string name="widget_4x1_text">残量、キー編集とFWのボタン。残量を押すと更新</string>
+    <string name="widget_4x1_text">残量、キー編集とFWのボタン。残量を押すとアプリが開く</string>
     <string name="widget_4x2">電池 4×2</string>
-    <string name="widget_4x2_text">残量、FWの版、各設定のボタン。残量を押すと更新</string>
+    <string name="widget_4x2_text">残量、FWの版、各設定のボタン。残量を押すとアプリが開く</string>
     <string name="widget_4x3">電池 4×3</string>
-    <string name="widget_4x3_text">残量、7日間のグラフ、FWの版、各設定のボタン。残量を押すと更新</string>
+    <string name="widget_4x3_text">残量、7日間のグラフ、FWの版、各設定のボタン。残量を押すとアプリが開く</string>
     <string name="live_channel">残量のリアルタイム更新</string>
 </resources>
