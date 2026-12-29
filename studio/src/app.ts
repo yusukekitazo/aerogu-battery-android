@@ -144,7 +144,7 @@ const btn = (text: Child, onclick: () => void, className = "wide", extra: Record
 const svg = (d: string) => { const t = document.createElement("template"); t.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`; return t.content.firstChild!; };
 const go = (screen: Screen) => { s.screen = screen; s.notice = ""; s.good = ""; draw(true); void entered(); };
 /** Screens that carry the app's name rather than a tool's. */
-const brand = (eyebrow: string, title: string) => div("top brand", div("app-icon", ""), div("", el("p", { className: "eyebrow" }, eyebrow), el("h1", null, title)));
+const brand = (eyebrow: string, title: string) => div("top brand", div(info.system ? "app-icon" : "app-icon glass", ""), div("", el("p", { className: "eyebrow" }, eyebrow), el("h1", null, title)));
 const top = (eyebrow: string, title: string, action?: Child, lead?: string) => div("top", div("", el("p", { className: "eyebrow" }, eyebrow), el("h1", null, title), !!lead && p(lead, "lead")), action);
 const label = (text: string) => div("section-label", text);
 const chip = (text: string, tone = "") => el("span", { className: `chip ${tone}` }, text);

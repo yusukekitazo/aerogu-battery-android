@@ -137,7 +137,7 @@ open class BatteryWidget : AppWidgetProvider() {
                 note != null && time != null -> if (narrow) "$note $time" else "$note・$time の値"
                 note != null -> note
                 time != null -> "$time 更新"
-                else -> "押して読み取り"
+                else -> "押して開く"
             }
 
             val changes = state.optInt("changes")
@@ -169,7 +169,8 @@ open class BatteryWidget : AppWidgetProvider() {
             views.setIcon(R.id.face, "setImageIcon", icons.first(), icons.last())
             views.setContentDescription(R.id.face, units.joinToString("、") { it.text } + "、$status")
             val refresh = if (ready) refreshIntent(context) else open(context, "home")
-            views.setOnClickPendingIntent(R.id.face, refresh)
+            // Anywhere but on a button: the app itself, as it was left.
+            views.setOnClickPendingIntent(R.id.face, open(context, if (ready) "" else "home"))
             for ((i, id) in listOf(R.id.button_1, R.id.button_2, R.id.button_3, R.id.button_4).withIndex()) {
                 val name = names.getOrNull(i)
                 views.setViewVisibility(id, if (name == null) View.GONE else View.VISIBLE)
