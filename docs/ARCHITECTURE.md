@@ -3,7 +3,7 @@
 画面と判断はTypeScript、AndroidにしかできないことはKotlin。画面はAPKに入れたHTMLをWebViewで表示する（外のサイトは開かない）。
 
 ```
-studio/src (TypeScript)  ──AeroguApp──>  MainActivity.kt ─> GitHub / USB / 保存 / 電池
+studio/src (TypeScript)  ──AeroguApp──>  StudioActivity.kt ─> GitHub / USB / 保存 / 電池
                          ──AeroguBle──>  StudioLink.kt   ─> ZMK StudioのRPC（Bluetooth）
 ウィジェット             BatteryWidget.kt ─> WidgetFace.kt（1枚の絵を描く）
 ```
@@ -14,7 +14,7 @@ MacとWindowsは、同じ画面を `desktop/` の橋渡しで動かす。地図�
 
 | ファイル | 役目 |
 |---|---|
-| MainActivity | WebView、橋渡し（`Bridge` と `perform`）、許可、ファイル選択 |
+| StudioActivity | WebView、橋渡し（`Bridge` と `perform`）、許可、ファイル選択 |
 | BundledWeb | APK内の画面を配る。明るさの判定 |
 | hosts.ts（studio/src） | 接続先ごとの設定。west.ymlとキーマップへの書き込み |
 | ブランチ `zmk-host` | FWに入れる部品 `zmk-aerogu-host`。`main` には入れない。直したら、新しいコミットの番号を hosts.ts の `MODULES` に書く |
@@ -28,6 +28,7 @@ MacとWindowsは、同じ画面を `desktop/` の橋渡しで動かす。地図�
 | BatteryJob | 決めた間隔と、接続後の読み取り。15分より短い間隔は、1回ずつの予約をつなぐ |
 | BatteryWidget | 7種のウィジェット、ボタン、絵の差し替え |
 | WidgetFace | ウィジェットの絵。色は `FacePalette`、配置は `FaceKind` |
+| `WidgetLook`、`AppIcon` | ウィジェットの背景の設定と、アイコンの切り替え。画面側は `studio/src/look.ts` |
 | StudioLink | StudioのRPC特性との送受信。動作中はウィジェットが読みに行かない |
 | UsbLink | USBシリアル（CDC ACM）のバイト送受信だけ |
 | Flasher | USBドライブへの書き込み（予備の経路） |
@@ -72,7 +73,7 @@ MacとWindowsは、同じ画面を `desktop/` の橋渡しで動かす。地図�
 
 | 変えるもの | 一緒に直す場所 |
 |---|---|
-| 橋渡しの関数 | MainActivity の `Bridge`、app.ts の `NativeApp`、tools/e2e/ui.py の模擬 |
+| 橋渡しの関数 | StudioActivity の `Bridge`、app.ts の `NativeApp`、tools/e2e/ui.py の模擬 |
 | ウィジェットの大きさ | BatteryWidget の `SIZES`、WidgetFace の `FaceKind`、`res/xml`、`res/layout/preview_*`、app.ts の `WIDGETS`、AndroidManifest、strings |
 | 画面の地の色 | app.css の `--ground`、BundledWeb の `ground()` |
 | キーボードへの命令 | bootloader.ts か live.ts、guard.ts の許可リスト、そのテスト |
