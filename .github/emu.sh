@@ -53,11 +53,11 @@ for n in re.findall(r'<node[^>]*>',s):
 print('FACES',f); i=int(sys.argv[1])
 if i<len(f): b=f[i][1]; sh('input','tap',str((b[0]+b[2])//2),str(b[1]+(b[3]-b[1])//3))
 Q
-for i in 0 1; do adb shell input keyevent HOME; sleep 3; python3 face.py $i; sleep 4; echo "TOP after face $i: $(top)"; done; shot opened 1
+for i in 0 1; do adb shell input keyevent HOME; sleep 2; adb shell input swipe 950 1200 100 1200 200; sleep 2; python3 face.py $i; sleep 4; echo "TOP after face $i: $(top)"; done; shot opened 1
 # As it was left: go to another tab, press the face again.
-python3 tap.py コンボ; sleep 1; adb shell input keyevent HOME; sleep 3; python3 face.py 0; shot again 4
-adb shell input keyevent HOME; sleep 3; python3 tap.py 更新; sleep 3; echo "TOP after the refresh button: $(top)"
-adb shell input keyevent HOME; sleep 2; python3 tap.py キー; sleep 4; echo "TOP after the keys button: $(top)"; shot keys 1
+python3 tap.py コンボ; sleep 1; adb shell input keyevent HOME; sleep 2; adb shell input swipe 950 1200 100 1200 200; sleep 2; python3 face.py 0; shot again 4
+adb shell input keyevent HOME; sleep 2; adb shell input swipe 950 1200 100 1200 200; sleep 2; python3 tap.py 更新; sleep 3; echo "TOP after the refresh button: $(top)"
+adb shell input keyevent HOME; sleep 2; adb shell input swipe 950 1200 100 1200 200; sleep 2; python3 tap.py キー; sleep 4; echo "TOP after the keys button: $(top)"; shot keys 1
 adb shell input keyevent HOME; sleep 2; adb shell input swipe 540 1900 540 500 250; shot drawer 4
 adb logcat -d | grep -E "AndroidRuntime|FATAL|chromium.*(ERROR|CONSOLE)|$P.*(Exception|crash)|InflateException" | head -20
 adb emu kill
