@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { preferUsb, readConnections, selectHost, Silent } from "../src/bootloader";
-import { bounced, clearIncidents, openSwitches, readHealth, resetText } from "../src/diagnostics";
+import { bounced, clearIncidents, openSwitches, readHealth, resetText, sinceStart } from "../src/diagnostics";
 import { keyboard } from "./keyboard";
 
 const source = readFileSync("test/boards/aerogu34/aerogu34.keymap", "utf8");
@@ -15,6 +15,10 @@ test("device and crash log, the left half through the right one", async () => {
   assert.deepEqual(h.incidents.left, [], "an empty log is not a missing one");
   assert.equal(resetText(0).length, 0);
   assert.deepEqual(h.stacks, [{ name: "main", size: 1000, used: 950 }, { name: "idle", size: 320, used: 80 }]);
+});
+
+test("the moment of a crash is told to the second", () => {
+  assert.deepEqual([0, 35, 60, 310, 4000, 7200].map(sinceStart), ["0秒", "35秒", "60秒（1分0秒）", "310秒（5分10秒）", "4000秒（1時間6分40秒）", "7200秒（2時間0分0秒）"]);
 });
 
 test("a left half that does not answer is told apart", async () => {
